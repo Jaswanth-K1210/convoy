@@ -282,4 +282,4 @@ class MusicSync(
 }
 
 /** Music volume while someone talks (0..1). Raise it if music disappears too much. */
-internal const val DUCK_VOLUME = 0.08f
+internal const val DUCK_VOLUME = 0.04f

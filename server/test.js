@@ -122,7 +122,14 @@ function client(id, name) {
   const got = await b.wait((m) => m.t === 'audio');
   assert.deepStrictEqual([...got.data.slice(1 + got.data[0])], [...tune]);
   await assert.rejects(a2.wait((m) => m.t === 'audio', 300), /timeout/, 'non-DJ music frame was relayed');
-  console.log('ok live stream relay');
+  // second session after stop must work too (reported: only the first stream was heard)
+  a2.send({ t: 'music', a: 'stop' });
+  await b.wait((m) => m.t === 'music' && m.s === null);
+  a2.send({ t: 'music', a: 'stream' });
+  await b.wait((m) => m.t === 'music' && m.s && m.s.kind === 'stream');
+  a2.ws.send(tune);
+  await b.wait((m) => m.t === 'audio');
+  console.log('ok live stream relay (twice)');
 
   // shared destination: broadcast, and given to late joiners in welcome
   a2.send({ t: 'dest', name: 'Murthal dhaba', lat: 29.03, lng: 77.07 });

@@ -520,7 +520,9 @@ class ConvoyService : Service(), ConvoyClient.Callback {
         }
         // Fires when the user taps "Stop sharing" in the status bar.
         p.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() { main.post { stopStreaming(sendStop = true) } }
+            // Only react if this is still the current session: a previous session's late onStop
+            // used to kill the new one (stream heard only the first time).
+            override fun onStop() { main.post { if (projection === p) stopStreaming(sendStop = true) } }
         }, main)
         projection = p
         streamSender = StreamSender(p, { frame -> client?.sendAudio(frame) }) { err ->
