@@ -36,12 +36,13 @@ data class MusicState(
     val links: Map<String, String> = emptyMap(), // spotify / appleMusic / youtubeMusic
 ) {
     val isLink: Boolean get() = kind == "link"
+    val isStream: Boolean get() = kind == "stream" // live audio from the DJ's phone (MusicStream.kt)
     companion object {
         fun from(o: JSONObject?): MusicState? {
             if (o == null) return null
             val id = o.optString("trackId", "")
             val kind = o.optString("kind", "file")
-            if (id.isEmpty() && kind != "link") return null
+            if (id.isEmpty() && kind == "file") return null
             val linksObj = o.optJSONObject("links")
             val links = linksObj?.keys()?.asSequence()?.associateWith { linksObj.optString(it) }?.filterValues { it.startsWith("https://") } ?: emptyMap()
             return MusicState(

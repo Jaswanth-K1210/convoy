@@ -20,6 +20,8 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Binder
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -27,6 +29,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArraySet
@@ -105,6 +108,12 @@ class ConvoyService : Service(), ConvoyClient.Callback {
     private var prevFix: Location? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var tone: ToneGenerator? = null
+
+    // Live music streaming (MusicStream.kt)
+    private var streamSender: StreamSender? = null
+    private var streamPlayer: StreamPlayer? = null
+    private var projection: MediaProjection? = null
+    private var projecting = false
     private var tick = 0
 
     fun serverNow(): Long = System.currentTimeMillis() + clockOffset
@@ -181,6 +190,8 @@ class ConvoyService : Service(), ConvoyClient.Callback {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hasMicPermission()) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             }
+            // Only while the DJ streams, and only after they approved Android's capture prompt (required on 14+).
+            if (projecting) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             try {
                 startForeground(NOTIFICATION_ID, notification, types)
             } catch (e: Exception) {
@@ -251,6 +262,9 @@ class ConvoyService : Service(), ConvoyClient.Callback {
         client = null
         audio?.release()
         audio = null
+        stopStreaming(sendStop = false)
+        streamPlayer?.stop()
+        streamPlayer = null
         music.release()
         try { tone?.release() } catch (_: Exception) {}
         tone = null
@@ -301,7 +315,7 @@ class ConvoyService : Service(), ConvoyClient.Callback {
     override fun onConnected() {
         connected = true
         clockSamples.clear()
-        client?.send(JSONObject().put("t", "join").put("room", room).put("id", myId).put("name", myName))
+        client?.send(JSONObject().put("t", "join").put("room", room).put("id", myId).put("name", myName).put("caps", JSONArray().put("stream")))
         // a few quick pings for a good clock estimate
         for (i in 0 until 5) main.postDelayed({ if (connected) sendPing() }, 300L * i)
         refreshNotification()
@@ -332,7 +346,7 @@ class ConvoyService : Service(), ConvoyClient.Callback {
                 if (msg.has("serverTime") && clockSamples.isEmpty()) {
                     clockOffset = msg.optLong("serverTime") - System.currentTimeMillis()
                 }
-                music.apply(MusicState.from(msg.optJSONObject("music")))
+                applyMusic(MusicState.from(msg.optJSONObject("music")))
                 myLocation?.let { sendLocation(it, force = true) }
             }
             "member" -> {
@@ -347,7 +361,7 @@ class ConvoyService : Service(), ConvoyClient.Callback {
                 members.remove(id)
                 audio?.dropSpeaker(id)
             }
-            "music" -> music.apply(MusicState.from(msg.optJSONObject("s")))
+            "music" -> applyMusic(MusicState.from(msg.optJSONObject("s")))
             "pong" -> onPong(msg.optLong("c"), msg.optLong("s"))
             "chat" -> {
                 val from = msg.optString("from", "?")
@@ -365,6 +379,14 @@ class ConvoyService : Service(), ConvoyClient.Callback {
     }
 
     override fun onAudio(senderId: String, data: ByteArray) {
+        if (isStreamFrame(data)) {
+            if (music.state?.isStream == true && senderId != myId) {
+                val p = streamPlayer ?: StreamPlayer().also { streamPlayer = it }
+                p.volume = if (music.isDucked) DUCK_VOLUME else 1f
+                p.push(data)
+            }
+            return
+        }
         audio?.onIncoming(senderId, data)
         // Duck on the first frame, not at the next 1 s tick, so the first words aren't drowned out.
         if (!music.isDucked) main.post { updateDuck() }
@@ -375,6 +397,7 @@ class ConvoyService : Service(), ConvoyClient.Callback {
         // ponytail: open mic doesn't duck (it would keep music low the whole time); add voice detection if needed
         val duck = audio?.isAnyoneTalking() == true || pttDown
         music.setDucked(duck)
+        streamPlayer?.volume = if (duck) DUCK_VOLUME else 1f
         setOtherAppsDucked(duck)
     }
 
@@ -460,6 +483,77 @@ class ConvoyService : Service(), ConvoyClient.Callback {
     fun musicPause() = sendMusic("pause", music.positionMs)
     fun musicSeek(posMs: Long) = sendMusic("seek", posMs)
     fun musicStop() = sendMusic("stop", 0)
+    /** Music state from the server; also starts/stops live-stream playback and capture to match it. */
+    private fun applyMusic(s: MusicState?) {
+        music.apply(s)
+        if (s?.isStream != true) {
+            streamPlayer?.stop()
+            streamPlayer = null
+        }
+        if (s?.isStream != true || s.djId != myId) stopStreaming(sendStop = false)
+    }
+
+    /** DJ: stream whatever this phone's music apps play. [data] is the result of Android's capture prompt. */
+    fun startStreaming(resultCode: Int, data: Intent) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        stopStreaming(sendStop = false)
+        projecting = true
+        startInForeground() // must carry the mediaProjection type before getMediaProjection on Android 14+
+        val p = try {
+            getSystemService(MediaProjectionManager::class.java).getMediaProjection(resultCode, data)
+        } catch (e: Exception) {
+            null
+        }
+        if (p == null) {
+            projecting = false
+            startInForeground()
+            chatLog.add("⚠ Couldn't start music streaming")
+            notifyUpdate()
+            return
+        }
+        // Fires when the user taps "Stop sharing" in the status bar.
+        p.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() { main.post { stopStreaming(sendStop = true) } }
+        }, main)
+        projection = p
+        streamSender = StreamSender(p, { frame -> client?.sendAudio(frame) }) { err ->
+            main.post {
+                chatLog.add("⚠ Music streaming stopped: $err")
+                stopStreaming(sendStop = true)
+            }
+        }.also { it.start() }
+        client?.send(JSONObject().put("t", "music").put("a", "stream"))
+        notifyUpdate()
+    }
+
+    fun stopStreaming(sendStop: Boolean) {
+        val wasStreaming = streamSender != null || projection != null
+        streamSender?.stop()
+        streamSender = null
+        val p = projection
+        projection = null
+        try { p?.stop() } catch (_: Exception) {}
+        if (projecting) {
+            projecting = false
+            if (running) startInForeground()
+        }
+        val st = music.state
+        if (sendStop && wasStreaming && st?.isStream == true && st.djId == myId) sendMusic("stop", 0)
+        notifyUpdate()
+    }
+
+    /** For the music card: what the DJ / listeners should see about the live stream. */
+    val streamStatus: String
+        get() {
+            val tx = streamSender
+            return when {
+                tx != null && tx.hearingSound -> "sending music"
+                tx != null -> "silence: play a song in Spotify / YouTube Music (some apps block capture)"
+                streamPlayer?.buffering != false -> "buffering…"
+                else -> "live"
+            }
+        }
+
     fun shareLink(url: String) {
         client?.send(JSONObject().put("t", "music").put("a", "link").put("url", url))
     }

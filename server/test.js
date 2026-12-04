@@ -38,7 +38,7 @@ function client(id, name) {
   assert.strictEqual(wa.room, 'TRIP1');
   assert.strictEqual(wa.members.length, 0);
 
-  b.send({ t: 'join', room: 'TRIP1', id: b.id, name: b.name });
+  b.send({ t: 'join', room: 'TRIP1', id: b.id, name: b.name, caps: ['stream'] });
   const wb = await b.wait((m) => m.t === 'welcome');
   assert.deepStrictEqual(wb.members.map((m) => m.name), ['Jaswanth']);
   const joined = await a.wait((m) => m.t === 'member' && m.m.id === b.id);
@@ -98,7 +98,7 @@ function client(id, name) {
   // reconnect with same id replaces old socket, keeps location
   const a2 = client('phone-a', 'Jaswanth');
   await a2.open;
-  a2.send({ t: 'join', room: 'TRIP1', id: a.id, name: a.name });
+  a2.send({ t: 'join', room: 'TRIP1', id: a.id, name: a.name, caps: ['stream'] });
   const wa2 = await a2.wait((m) => m.t === 'welcome');
   assert.strictEqual(wa2.music.trackId, trackId);
   await new Promise((r) => a.ws.on('close', r));
@@ -111,6 +111,18 @@ function client(id, name) {
   assert.strictEqual(ln.s.url, 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT');
   assert.strictEqual(ln.s.djId, a.id);
   console.log('ok music link');
+
+  // live stream: only the streaming DJ's music frames are relayed, voice still flows
+  const tune = Buffer.concat([Buffer.from('CVM1'), Buffer.from([9, 9, 9])]);
+  b.ws.send(tune); // b is not the DJ: dropped
+  a2.send({ t: 'music', a: 'stream' });
+  const st = await b.wait((m) => m.t === 'music' && m.s && m.s.kind === 'stream');
+  assert.strictEqual(st.s.djId, a.id);
+  a2.ws.send(tune);
+  const got = await b.wait((m) => m.t === 'audio');
+  assert.deepStrictEqual([...got.data.slice(1 + got.data[0])], [...tune]);
+  await assert.rejects(a2.wait((m) => m.t === 'audio', 300), /timeout/, 'non-DJ music frame was relayed');
+  console.log('ok live stream relay');
 
   // leave
   b.ws.close();

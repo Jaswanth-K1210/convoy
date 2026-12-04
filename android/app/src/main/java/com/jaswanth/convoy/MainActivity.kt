@@ -42,6 +42,7 @@ class MainActivity : Activity(), ConvoyService.Listener {
     companion object {
         const val EXTRA_STARTING = "starting"
         private const val REQ_PICK_SONG = 11
+        private const val REQ_CAPTURE = 12
         private const val APK_URL = "https://github.com/Jaswanth-K1210/convoy/releases/latest/download/Convoy.apk"
         private val APP_NAMES = linkedMapOf("spotify" to "Spotify", "appleMusic" to "Apple Music", "youtubeMusic" to "YouTube Music")
         private const val REQ_PERMS = 12
@@ -386,6 +387,17 @@ class MainActivity : Activity(), ConvoyService.Listener {
         // Mirrors the server's one-DJ rule so other members see disabled controls instead of dead buttons.
         val canControl = st == null || st.djId.isEmpty() || st.djId == s.myId || !s.members.containsKey(st.djId)
         pickSongBtn.isEnabled = canControl
+        if (st != null && st.isStream) {
+            val mine = st.djId == s.myId
+            musicTitle.text = if (mine) "📻 Streaming your phone's music · ${s.streamStatus}" else "📻 ${st.title} · ${s.streamStatus}"
+            playBtn.text = "Live"
+            playBtn.isEnabled = false
+            stopBtn.isEnabled = canControl
+            musicSeek.isEnabled = false
+            musicSeek.progress = 0
+            musicTime.text = ""
+            return
+        }
         if (st != null && st.isLink) {
             musicTitle.text = "♪ ${st.title} · DJ ${st.by}"
             playBtn.text = "Open in my app"
@@ -456,6 +468,33 @@ class MainActivity : Activity(), ConvoyService.Listener {
     }
 
     private fun pickSong() {
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            options += "📻 Stream my phone's music (Spotify, YouTube Music…)" to { startCapture() }
+        }
+        options += "🔗 Share a song link" to { shareLinkDialog() }
+        options += "📁 Pick an MP3 file (perfect sync)" to { pickSongFile() }
+        AlertDialog.Builder(this)
+            .setTitle("Play music for everyone")
+            .setItems(options.map { it.first }.toTypedArray()) { _, i -> options[i].second() }
+            .show()
+    }
+
+    /** Asks Android for permission to capture other apps' audio; the result goes to ConvoyService.startStreaming. */
+    private fun startCapture() {
+        val mpm = getSystemService(android.media.projection.MediaProjectionManager::class.java)
+        val intent = if (android.os.Build.VERSION.SDK_INT >= 34) {
+            // Whole-device capture, so the music app's audio is included.
+            mpm.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            mpm.createScreenCaptureIntent()
+        }
+        Toast.makeText(this, "Android will ask to record: tap Start. Only music audio is sent, not your screen.", Toast.LENGTH_LONG).show()
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQ_CAPTURE)
+    }
+
+    private fun shareLinkDialog() {
         val input = EditText(this).apply {
             hint = "Spotify, Apple Music or YouTube Music link"
             isSingleLine = true
@@ -517,6 +556,11 @@ class MainActivity : Activity(), ConvoyService.Listener {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_CAPTURE) {
+            if (resultCode == RESULT_OK && data != null) svc?.startStreaming(resultCode, data)
+            else Toast.makeText(this, "Music streaming cancelled", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (requestCode != REQ_PICK_SONG || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         val s = svc

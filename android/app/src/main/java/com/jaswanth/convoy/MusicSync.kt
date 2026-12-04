@@ -64,8 +64,8 @@ class MusicSync(
 
     fun apply(newState: MusicState?) {
         state = newState
-        if (newState == null || newState.isLink) {
-            // Link songs play in each person's own music app, not in Convoy.
+        if (newState == null || newState.kind != "file") {
+            // Link songs play in each person's own music app; live streams play in MusicStream.kt.
             releasePlayer()
             loadedTrack = null
             status = ""
@@ -282,4 +282,4 @@ class MusicSync(
 }
 
 /** Music volume while someone talks (0..1). Raise it if music disappears too much. */
-private const val DUCK_VOLUME = 0.08f
+internal const val DUCK_VOLUME = 0.08f

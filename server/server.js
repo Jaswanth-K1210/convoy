@@ -202,7 +202,9 @@ function handleJoin(ws, msg) {
     old.ws.member = null;
     try { old.ws.close(4000, 'replaced'); } catch {}
   }
-  room.members.set(id, { ws, info });
+  // caps: features this app version supports ('stream' = can play live music frames)
+  const caps = new Set(Array.isArray(msg.caps) ? msg.caps.slice(0, 8).map(String) : []);
+  room.members.set(id, { ws, info, caps });
   ws.member = { id, code };
 
   send(ws, {
@@ -323,6 +325,9 @@ function handleMusic(room, info, msg) {
       by: info.name,
       djId: info.id,
     };
+  } else if (a === 'stream') {
+    // Live music: the DJ's phone captures whatever its music app plays and streams it (see relayAudio).
+    room.music = { kind: 'stream', title: `Live from ${info.name}'s phone`, playing: true, pos: 0, at: now, by: info.name, djId: info.id };
   } else if (a === 'link') {
     // Streaming-app song: everyone opens it in their own app (Spotify / Apple Music / YouTube Music).
     const url = cleanStr(msg.url, 400);
@@ -352,15 +357,23 @@ function handleMusic(room, info, msg) {
   broadcast(room, { t: 'music', s: room.music });
 }
 
+const STREAM_MAGIC = Buffer.from('CVM1');
+
 function relayAudio(ws, data) {
   if (!ws.member || data.length === 0 || data.length > 4096) return;
   const room = rooms.get(ws.member.code);
   const entry = room && room.members.get(ws.member.id);
   if (!entry || entry.ws !== ws) return;
+  // Live music frames start with STREAM_MAGIC: only the streaming DJ may send them, and only
+  // phones that announced 'stream' get them (older apps would play them as voice noise).
+  const isStream = data.length > STREAM_MAGIC.length && data.subarray(0, STREAM_MAGIC.length).equals(STREAM_MAGIC);
+  if (isStream && !(room.music && room.music.kind === 'stream' && room.music.djId === ws.member.id)) return;
   const idBuf = Buffer.from(ws.member.id, 'utf8');
   const frame = Buffer.concat([Buffer.from([idBuf.length]), idBuf, data]);
   for (const [id, m] of room.members) {
-    if (id !== ws.member.id && m.ws.readyState === m.ws.OPEN) m.ws.send(frame, { binary: true });
+    if (id === ws.member.id || m.ws.readyState !== m.ws.OPEN) continue;
+    if (isStream && !(m.caps && m.caps.has('stream'))) continue;
+    m.ws.send(frame, { binary: true });
   }
 }
 
