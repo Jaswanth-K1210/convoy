@@ -26,6 +26,10 @@
         android:theme="@style/Theme.Convoy"
         android:usesCleartextTraffic="true">
 
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="${MAPS_API_KEY}" />
+
         <activity
             android:name=".JoinActivity"
             android:exported="true"

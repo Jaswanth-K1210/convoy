@@ -124,6 +124,19 @@ function client(id, name) {
   await assert.rejects(a2.wait((m) => m.t === 'audio', 300), /timeout/, 'non-DJ music frame was relayed');
   console.log('ok live stream relay');
 
+  // shared destination: broadcast, and given to late joiners in welcome
+  a2.send({ t: 'dest', name: 'Murthal dhaba', lat: 29.03, lng: 77.07 });
+  const de = await b.wait((m) => m.t === 'dest');
+  assert.strictEqual(de.d.name, 'Murthal dhaba');
+  assert.strictEqual(de.d.by, 'Jaswanth');
+  const late = client('phone-c', 'Kiran');
+  await late.open;
+  late.send({ t: 'join', room: 'TRIP1', id: late.id, name: late.name });
+  const wl = await late.wait((m) => m.t === 'welcome');
+  assert.strictEqual(wl.dest.lat, 29.03);
+  late.ws.close();
+  console.log('ok shared destination');
+
   // leave
   b.ws.close();
   const left = await a2.wait((m) => m.t === 'left' && m.id === b.id);

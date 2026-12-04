@@ -173,6 +173,17 @@ wss.on('connection', (ws) => {
     switch (msg.t) {
       case 'loc': return handleLoc(room, entry.info, msg);
       case 'music': return handleMusic(room, entry.info, msg);
+      case 'dest': {
+        // Shared destination ("Send to group" from place search); null clears it. Late joiners get it in welcome.
+        if (msg.clear) room.dest = null;
+        else {
+          const lat = num(msg.lat), lng = num(msg.lng), name = cleanStr(msg.name, 80);
+          if (lat === null || lng === null || Math.abs(lat) > 90 || Math.abs(lng) > 180 || !name) return;
+          room.dest = { name, lat, lng, by: entry.info.name, at: Date.now() };
+        }
+        broadcast(room, { t: 'dest', d: room.dest });
+        return;
+      }
       case 'chat': {
         const text = cleanStr(msg.text, 300);
         if (text) broadcast(room, { t: 'chat', id: entry.info.id, from: entry.info.name, text, ts: Date.now() });
@@ -214,6 +225,7 @@ function handleJoin(ws, msg) {
     serverTime: Date.now(),
     members: [...room.members.values()].filter((m) => m.info.id !== id).map((m) => publicInfo(m.info)),
     music: room.music,
+    dest: room.dest || null,
   });
   broadcast(room, { t: 'member', m: publicInfo(info) }, id);
 }

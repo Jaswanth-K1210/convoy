@@ -56,7 +56,7 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <org.osmdroid.views.MapView
+        <com.google.android.gms.maps.MapView
             android:id="@+id/map"
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
@@ -83,6 +83,22 @@
             android:layout_gravity="top|end"
             android:layout_margin="6dp"
             android:text="Show all" />
+
+        <Button
+            android:id="@+id/searchBtn"
+            style="@style/SmallBtn"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="6dp"
+            android:text="🔍 Search places" />
+
+        <Button
+            android:id="@+id/destBtn"
+            style="@style/SmallBtn"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="6dp"
+            android:maxWidth="220dp"
+            android:singleLine="true"
+            android:visibility="gone" />
     </FrameLayout>
 
     <!-- members -->

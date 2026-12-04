@@ -6,7 +6,8 @@ Friends in different cars join one **room** and get:
 |---|---|
 | **Push-to-talk** (walkie-talkie) | Hold the big button, speak, release. Voice is 16 kHz, compressed with IMA ADPCM (~65 kbps), sent in 40 ms frames over a WebSocket and played instantly on every other phone. You hear a beep when you press. |
 | **Open mic / group call** | Toggle it on and everyone hears you continuously, like a conference call. Several people can talk at once (one audio stream per speaker, mixed by Android). Uses echo cancellation and noise suppression where the phone supports them. |
-| **Live map** | OpenStreetMap (no API key). Every car shows as a coloured circle with the person's initial. The circle turns red while they're talking. "Show all" zooms to fit the whole convoy. |
+| **Live map** | Google Maps. Every car shows as a coloured circle with the person's initial; it turns red while they're talking. "Show all" fits the whole convoy. Tap a friend's bubble to navigate to them. |
+| **Place search + shared destination** | "Search places" (Google Places). Pick a place, then **Send to group**: everyone gets a 🧭 button that opens turn-by-turn navigation in Google Maps. Long-press it to clear. |
 | **Speed and distance** | Each phone shares its GPS position and speed every 2 seconds. The list shows each friend's **km/h**, **distance from you**, and when they were last seen. Your own speed shows big on the map. |
 | **Listen together** | Anyone can "Share a song" (MP3/M4A from the phone). It uploads once, every phone downloads it, and playback is synced using the server clock (drift is corrected every 3 s). Play / pause / seek / stop controls everyone. Music ducks automatically when someone talks. |
 | **Quick chat** | Short text messages ("chai stop in 10 km?") with a sound alert. |
@@ -63,7 +64,7 @@ Tips:
 
 ```
 server/            Node.js relay (ws). `npm test` runs an end-to-end test of every message type
-android/           Kotlin app, no Google Play Services, no API keys
+android/           Kotlin app. Google Maps key: GitHub secret MAPS_API_KEY (CI) or MAPS_API_KEY=... in android/local.properties
   app/src/main/java/com/jaswanth/convoy/
     JoinActivity.kt    name / room / server + permissions
     MainActivity.kt    map, member list, music, chat, PTT

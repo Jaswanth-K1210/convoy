@@ -23,6 +23,16 @@ class Member(val id: String, var name: String) {
     }
 }
 
+/** A place someone sent to the group ("Send to group" in place search). */
+data class Destination(val name: String, val lat: Double, val lng: Double, val by: String) {
+    companion object {
+        fun from(o: JSONObject?): Destination? {
+            if (o == null || !o.has("lat") || !o.has("lng")) return null
+            return Destination(o.optString("name", "Destination"), o.optDouble("lat"), o.optDouble("lng"), o.optString("by", ""))
+        }
+    }
+}
+
 data class MusicState(
     val trackId: String,
     val title: String,

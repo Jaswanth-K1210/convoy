@@ -83,6 +83,8 @@ class ConvoyService : Service(), ConvoyClient.Callback {
 
     val members = LinkedHashMap<String, Member>()
     val chatLog = ArrayList<String>()
+    var dest: Destination? = null
+        private set
     var myLocation: Location? = null
         private set
     var mySpeedKmh = 0.0
@@ -347,6 +349,7 @@ class ConvoyService : Service(), ConvoyClient.Callback {
                     clockOffset = msg.optLong("serverTime") - System.currentTimeMillis()
                 }
                 applyMusic(MusicState.from(msg.optJSONObject("music")))
+                dest = Destination.from(msg.optJSONObject("dest"))
                 myLocation?.let { sendLocation(it, force = true) }
             }
             "member" -> {
@@ -374,6 +377,10 @@ class ConvoyService : Service(), ConvoyClient.Callback {
                 listeners.forEach { it.onChat(from, text) }
             }
             "error" -> chatLog.add("⚠ ${msg.optString("msg")}")
+            "dest" -> {
+                dest = Destination.from(msg.optJSONObject("d"))
+                dest?.let { chatLog.add("🧭 ${it.by} set the destination: ${it.name}") }
+            }
         }
         notifyUpdate()
     }
@@ -553,6 +560,14 @@ class ConvoyService : Service(), ConvoyClient.Callback {
                 else -> "live"
             }
         }
+
+    fun shareDest(name: String, lat: Double, lng: Double) {
+        client?.send(JSONObject().put("t", "dest").put("name", name).put("lat", lat).put("lng", lng))
+    }
+
+    fun clearDest() {
+        client?.send(JSONObject().put("t", "dest").put("clear", true))
+    }
 
     fun shareLink(url: String) {
         client?.send(JSONObject().put("t", "music").put("a", "link").put("url", url))

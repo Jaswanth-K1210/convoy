@@ -28,13 +28,20 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
-import java.io.File
+import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.MapView
+import com.google.android.gms.maps.model.BitmapDescriptor
+import com.google.android.gms.maps.model.BitmapDescriptorFactory
+import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.LatLngBounds
+import com.google.android.gms.maps.model.Marker
+import com.google.android.gms.maps.model.MarkerOptions
+import com.google.android.libraries.places.api.Places
+import com.google.android.libraries.places.api.model.Place
+import com.google.android.libraries.places.api.model.RectangularBounds
+import com.google.android.libraries.places.widget.Autocomplete
+import com.google.android.libraries.places.widget.model.AutocompleteActivityMode
 import kotlin.math.abs
 
 class MainActivity : Activity(), ConvoyService.Listener {
@@ -43,6 +50,7 @@ class MainActivity : Activity(), ConvoyService.Listener {
         const val EXTRA_STARTING = "starting"
         private const val REQ_PICK_SONG = 11
         private const val REQ_CAPTURE = 12
+        private const val REQ_PLACE = 13
         private const val APK_URL = "https://github.com/Jaswanth-K1210/convoy/releases/latest/download/Convoy.apk"
         private val APP_NAMES = linkedMapOf("spotify" to "Spotify", "appleMusic" to "Apple Music", "youtubeMusic" to "YouTube Music")
         private const val REQ_PERMS = 12
@@ -72,9 +80,12 @@ class MainActivity : Activity(), ConvoyService.Listener {
     private lateinit var openMicLabel: TextView
     private lateinit var pttBtn: TextView
 
+    private var gmap: GoogleMap? = null
+    private lateinit var destBtn: Button
     private val markers = HashMap<String, Marker>()
     private var myMarker: Marker? = null
-    private val iconCache = HashMap<String, BitmapDrawable>()
+    private var destMarker: Marker? = null
+    private val iconCache = HashMap<String, BitmapDescriptor>()
     private var didAutoFit = false
     private var userSeeking = false
     private var rendering = false
@@ -94,11 +105,6 @@ class MainActivity : Activity(), ConvoyService.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val mapConfig = Configuration.getInstance()
-        mapConfig.load(this, getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
-        mapConfig.userAgentValue = packageName
-        mapConfig.osmdroidBasePath = File(cacheDir, "osmdroid")
-        mapConfig.osmdroidTileCache = File(cacheDir, "osmdroid/tiles")
         setContentView(R.layout.activity_main)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -119,10 +125,26 @@ class MainActivity : Activity(), ConvoyService.Listener {
         openMicLabel = findViewById(R.id.openMicLabel)
         pttBtn = findViewById(R.id.pttBtn)
 
-        map.setTileSource(TileSourceFactory.MAPNIK)
-        map.setMultiTouchControls(true)
-        map.controller.setZoom(5.0)
-        map.controller.setCenter(GeoPoint(20.59, 78.96))
+        destBtn = findViewById(R.id.destBtn)
+        map.onCreate(savedInstanceState?.getBundle("map"))
+        map.getMapAsync { g ->
+            gmap = g
+            g.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(20.59, 78.96), 4.5f))
+            g.uiSettings.isMapToolbarEnabled = false
+            // Tap a friend's / the destination's bubble to get turn-by-turn directions in Google Maps.
+            g.setOnInfoWindowClickListener { m -> navigateTo(m.position.latitude, m.position.longitude) }
+            svc?.let { renderMap(it) }
+        }
+        if (BuildConfig.MAPS_API_KEY.isNotEmpty() && !Places.isInitialized()) {
+            Places.initializeWithNewPlacesApiEnabled(applicationContext, BuildConfig.MAPS_API_KEY)
+        }
+        findViewById<Button>(R.id.searchBtn).setOnClickListener { searchPlaces() }
+        destBtn.setOnClickListener { svc?.dest?.let { navigateTo(it.lat, it.lng) } }
+        destBtn.setOnLongClickListener {
+            AlertDialog.Builder(this).setMessage("Clear the destination for everyone?")
+                .setPositiveButton("Clear") { _, _ -> svc?.clearDest() }.setNegativeButton("Cancel", null).show()
+            true
+        }
 
         findViewById<Button>(R.id.fitBtn).setOnClickListener { fitAll() }
         findViewById<Button>(R.id.shareBtn).setOnClickListener { invite() }
@@ -205,6 +227,7 @@ class MainActivity : Activity(), ConvoyService.Listener {
             return
         }
         bound = bindService(Intent(this, ConvoyService::class.java), connection, 0)
+        map.onStart()
     }
 
     override fun onStop() {
@@ -216,7 +239,23 @@ class MainActivity : Activity(), ConvoyService.Listener {
         bound = false
         svc = null
         intent.removeExtra(EXTRA_STARTING)
+        map.onStop()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        map.onDestroy()
+        super.onDestroy()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        map.onLowMemory()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBundle("map", Bundle().also { map.onSaveInstanceState(it) })
     }
 
     override fun onResume() {
@@ -336,43 +375,49 @@ class MainActivity : Activity(), ConvoyService.Listener {
     }
 
     private fun renderMap(s: ConvoyService) {
+        val d = s.dest
+        destBtn.visibility = if (d == null) View.GONE else View.VISIBLE
+        if (d != null) destBtn.text = "🧭 ${d.name}"
+        val g = gmap ?: return
         val alive = HashSet<String>()
         for (m in s.members.values) {
             if (!m.hasLocation) continue
             alive.add(m.id)
-            val marker = markers.getOrPut(m.id) {
-                Marker(map).also {
-                    it.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    map.overlays.add(it)
-                }
-            }
-            marker.position = GeoPoint(m.lat, m.lng)
-            marker.title = m.name
-            marker.snippet = if (m.speedKmh.isNaN()) "" else "${m.speedKmh.toInt()} km/h"
-            marker.icon = markerIcon(m.name, colorFor(m.id), s.isTalking(m.id))
+            val speed = if (m.speedKmh.isNaN()) "" else "${m.speedKmh.toInt()} km/h · "
+            placeMarker(markers[m.id], g, LatLng(m.lat, m.lng), m.name, "${speed}tap to navigate",
+                markerIcon(m.name, colorFor(m.id), s.isTalking(m.id))).also { markers[m.id] = it }
         }
-        val gone = markers.keys.filter { it !in alive }
-        for (id in gone) {
-            markers.remove(id)?.let { map.overlays.remove(it) }
-        }
+        for (id in markers.keys.filter { it !in alive }) markers.remove(id)?.remove()
 
         val loc = s.myLocation
         if (loc != null) {
-            val mine = myMarker ?: Marker(map).also {
-                it.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                it.title = "You"
-                map.overlays.add(it)
-                myMarker = it
-            }
-            mine.position = GeoPoint(loc.latitude, loc.longitude)
-            mine.snippet = "${s.mySpeedKmh.toInt()} km/h"
-            mine.icon = markerIcon("Me", 0xFFFFB300.toInt(), s.isTransmitting)
+            myMarker = placeMarker(myMarker, g, LatLng(loc.latitude, loc.longitude), "You", "${s.mySpeedKmh.toInt()} km/h",
+                markerIcon("Me", 0xFFFFB300.toInt(), s.isTransmitting))
+        }
+
+        if (d == null) {
+            destMarker?.remove()
+            destMarker = null
+        } else {
+            val m = destMarker ?: g.addMarker(MarkerOptions().position(LatLng(d.lat, d.lng)))!!.also { destMarker = it }
+            m.position = LatLng(d.lat, d.lng)
+            m.title = "🧭 ${d.name}"
+            m.snippet = "Set by ${d.by} · tap to navigate"
         }
         if (!didAutoFit && (loc != null || alive.isNotEmpty())) {
             didAutoFit = true
             map.post { fitAll() }
         }
-        map.invalidate()
+    }
+
+    /** Creates or moves a convoy marker; the icon is swapped only when it changes (talking / colour). */
+    private fun placeMarker(existing: Marker?, g: GoogleMap, pos: LatLng, title: String, snippet: String, icon: BitmapDescriptor): Marker {
+        val m = existing ?: g.addMarker(MarkerOptions().position(pos).anchor(0.5f, 0.5f).icon(icon))!!
+        m.position = pos
+        m.title = title
+        m.snippet = snippet
+        if (m.tag !== icon) { m.setIcon(icon); m.tag = icon }
+        return m
     }
 
     private fun renderMusic(s: ConvoyService) {
@@ -425,9 +470,10 @@ class MainActivity : Activity(), ConvoyService.Listener {
 
     private fun fitAll() {
         val s = svc ?: return
-        val points = ArrayList<GeoPoint>()
-        s.myLocation?.let { points.add(GeoPoint(it.latitude, it.longitude)) }
-        for (m in s.members.values) if (m.hasLocation) points.add(GeoPoint(m.lat, m.lng))
+        val g = gmap ?: return
+        val points = ArrayList<LatLng>()
+        s.myLocation?.let { points.add(LatLng(it.latitude, it.longitude)) }
+        for (m in s.members.values) if (m.hasLocation) points.add(LatLng(m.lat, m.lng))
         if (points.isEmpty()) {
             Toast.makeText(this, "No locations yet", Toast.LENGTH_SHORT).show()
             return
@@ -435,10 +481,10 @@ class MainActivity : Activity(), ConvoyService.Listener {
         val first = points[0]
         val spread = points.any { abs(it.latitude - first.latitude) > 0.0005 || abs(it.longitude - first.longitude) > 0.0005 }
         if (!spread) {
-            map.controller.setZoom(16.0)
-            map.controller.animateTo(first)
+            g.animateCamera(CameraUpdateFactory.newLatLngZoom(first, 16f))
         } else {
-            map.zoomToBoundingBox(BoundingBox.fromGeoPoints(points).increaseByScale(1.3f), true, 60)
+            val bounds = LatLngBounds.builder().apply { points.forEach { include(it) } }.build()
+            g.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, (60 * resources.displayMetrics.density).toInt()))
         }
     }
 
@@ -465,6 +511,44 @@ class MainActivity : Activity(), ConvoyService.Listener {
         if (text.isBlank()) return
         svc?.sendChat(text)
         chatInput.setText("")
+    }
+
+    /** Google place search (petrol pumps, dhabas, hotels…), biased to where you are. */
+    private fun searchPlaces() {
+        if (!Places.isInitialized()) {
+            Toast.makeText(this, "Place search needs the Google Maps key in this build", Toast.LENGTH_LONG).show()
+            return
+        }
+        val fields = listOf(Place.Field.ID, Place.Field.DISPLAY_NAME, Place.Field.FORMATTED_ADDRESS, Place.Field.LOCATION)
+        val builder = Autocomplete.IntentBuilder(AutocompleteActivityMode.OVERLAY, fields)
+        svc?.myLocation?.let {
+            builder.setLocationBias(RectangularBounds.newInstance(LatLng(it.latitude - 0.5, it.longitude - 0.5), LatLng(it.latitude + 0.5, it.longitude + 0.5)))
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(builder.build(this), REQ_PLACE)
+    }
+
+    private fun onPlacePicked(place: Place) {
+        val pos = place.location ?: return
+        val name = place.displayName ?: "Destination"
+        gmap?.animateCamera(CameraUpdateFactory.newLatLngZoom(pos, 15f))
+        AlertDialog.Builder(this)
+            .setTitle(name)
+            .setMessage(place.formattedAddress ?: "")
+            .setPositiveButton("Send to group") { _, _ -> svc?.shareDest(name, pos.latitude, pos.longitude) }
+            .setNeutralButton("Navigate") { _, _ -> navigateTo(pos.latitude, pos.longitude) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Turn-by-turn in the Google Maps app (falls back to the browser if it isn't installed). */
+    private fun navigateTo(lat: Double, lng: Double) {
+        val nav = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("google.navigation:q=$lat,$lng")).setPackage("com.google.android.apps.maps")
+        try {
+            startActivity(nav)
+        } catch (_: Exception) {
+            openUrl("https://www.google.com/maps/dir/?api=1&destination=$lat,$lng")
+        }
     }
 
     private fun pickSong() {
@@ -556,6 +640,16 @@ class MainActivity : Activity(), ConvoyService.Listener {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PLACE) {
+            when (resultCode) {
+                RESULT_OK -> data?.let { onPlacePicked(Autocomplete.getPlaceFromIntent(it)) }
+                RESULT_CANCELED -> {}
+                else -> data?.let { // AutocompleteActivity.RESULT_ERROR
+                    Toast.makeText(this, "Search failed: ${Autocomplete.getStatusFromIntent(it).statusMessage}", Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
         if (requestCode == REQ_CAPTURE) {
             if (resultCode == RESULT_OK && data != null) svc?.startStreaming(resultCode, data)
             else Toast.makeText(this, "Music streaming cancelled", Toast.LENGTH_SHORT).show()
@@ -599,7 +693,7 @@ class MainActivity : Activity(), ConvoyService.Listener {
 
     private fun colorFor(id: String): Int = PALETTE[(id.hashCode() and 0x7fffffff) % PALETTE.size]
 
-    private fun markerIcon(name: String, color: Int, talking: Boolean): BitmapDrawable {
+    private fun markerIcon(name: String, color: Int, talking: Boolean): BitmapDescriptor {
         val label = if (name == "Me") "Me" else name.trim().take(1).uppercase().ifEmpty { "?" }
         val key = "$label|$color|$talking"
         return iconCache.getOrPut(key) {
@@ -618,7 +712,7 @@ class MainActivity : Activity(), ConvoyService.Listener {
             p.textAlign = Paint.Align.CENTER
             p.typeface = Typeface.DEFAULT_BOLD
             c.drawText(label, r, r - (p.descent() + p.ascent()) / 2f, p)
-            BitmapDrawable(resources, bmp)
+            BitmapDescriptorFactory.fromBitmap(bmp)
         }
     }
 
