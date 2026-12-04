@@ -86,6 +86,7 @@ function client(id, name) {
   const m2 = await b.wait((m) => m.t === 'music' && (!m.s || m.s.playing));
   assert.ok(m2.s, 'non-DJ stop was not ignored');
   assert.strictEqual(m2.s.pos, 5000);
+  assert.ok(m2.s.at > Date.now(), 'play should be scheduled in the future');
   console.log('ok music sync (only the DJ controls it)');
 
   // chat

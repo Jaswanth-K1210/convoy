@@ -229,6 +229,9 @@ function handleLoc(room, info, msg) {
   broadcast(room, { t: 'member', m: publicInfo(info) }, info.id);
 }
 
+/** Lead time for scheduled play/seek. Must exceed one-way latency to the slowest phone (Render Singapore ↔ India ~50-150 ms). */
+const START_LEAD_MS = 400;
+
 function handleMusic(room, info, msg) {
   const now = Date.now();
   const pos = Math.max(0, num(msg.pos) || 0);
@@ -252,11 +255,13 @@ function handleMusic(room, info, msg) {
   } else if (!room.music) {
     return;
   } else if (a === 'play') {
-    Object.assign(room.music, { playing: true, pos, at: now, by: info.name });
+    // Start slightly in the future so every phone gets the message first and starts together
+    // (scheduled start, as in beatsync). Phones wait until `at`, then play from `pos`.
+    Object.assign(room.music, { playing: true, pos, at: now + START_LEAD_MS, by: info.name });
   } else if (a === 'pause') {
     Object.assign(room.music, { playing: false, pos, at: now, by: info.name });
   } else if (a === 'seek') {
-    Object.assign(room.music, { pos, at: now, by: info.name });
+    Object.assign(room.music, { pos, at: room.music.playing ? now + START_LEAD_MS : now, by: info.name });
   } else if (a === 'stop') {
     room.music = null;
   } else {

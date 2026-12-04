@@ -3,6 +3,7 @@ package com.jaswanth.convoy
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -56,7 +57,8 @@ class MusicSync(
 
     fun expectedPosition(): Long {
         val s = state ?: return 0L
-        val pos = if (s.playing) s.pos + (serverNow() - s.at) else s.pos
+        // `at` can be in the future (scheduled start): until then the song sits at `pos`.
+        val pos = if (s.playing) s.pos + maxOf(0L, serverNow() - s.at) else s.pos
         return pos.coerceAtLeast(0L)
     }
 
@@ -148,10 +150,14 @@ class MusicSync(
         }
     }
 
+    private val scheduledStart = Runnable { sync(force = false) }
+    private var speed = 1f
+
     /** Correct drift. Called on state changes (force) and periodically. */
     fun sync(force: Boolean) {
         val mp = player ?: return
         val s = state ?: return
+        main.removeCallbacks(scheduledStart)
         try {
             val target = expectedPosition()
             val dur = mp.duration.toLong()
@@ -160,9 +166,21 @@ class MusicSync(
                     if (mp.isPlaying) mp.pause()
                     return
                 }
+                val wait = s.at - serverNow()
+                if (wait > 20) {
+                    // Scheduled start: park at `pos` and start on the shared clock, so no phone has to jump.
+                    if (mp.isPlaying) mp.pause()
+                    mp.seekTo(s.pos, MediaPlayer.SEEK_CLOSEST)
+                    main.postDelayed(scheduledStart, wait)
+                    return
+                }
                 val drift = mp.currentPosition - target
                 if (force || abs(drift) > 300) {
                     mp.seekTo(target, MediaPlayer.SEEK_CLOSEST)
+                    setSpeed(mp, 1f)
+                } else {
+                    // Small drift: speed up / slow down 3% (inaudible) instead of seeking (audible hiccup).
+                    setSpeed(mp, if (drift > 40) 0.97f else if (drift < -40) 1.03f else 1f)
                 }
                 if (!mp.isPlaying) mp.start()
             } else {
@@ -171,6 +189,14 @@ class MusicSync(
             }
         } catch (_: IllegalStateException) {
         }
+    }
+
+    private fun setSpeed(mp: MediaPlayer, v: Float) {
+        if (v == speed || !mp.isPlaying) return // setPlaybackParams on a paused player would start it
+        try {
+            mp.playbackParams = PlaybackParams().setSpeed(v).setPitch(1f)
+            speed = v
+        } catch (_: Exception) {}
     }
 
     /** Lower music while someone is talking. */
@@ -186,8 +212,10 @@ class MusicSync(
     }
 
     private fun releasePlayer() {
+        main.removeCallbacks(scheduledStart)
         try { player?.release() } catch (_: Exception) {}
         player = null
+        speed = 1f
     }
 
     fun release() {

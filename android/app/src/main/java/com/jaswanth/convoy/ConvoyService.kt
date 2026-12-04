@@ -315,6 +315,8 @@ class ConvoyService : Service(), ConvoyClient.Callback {
     override fun onMessage(msg: JSONObject) {
         when (msg.optString("t")) {
             "welcome" -> {
+                // Burst of clock probes so the offset is accurate within ~1 s of joining, not after minutes.
+                for (i in 0 until 5) main.postDelayed({ if (connected) sendPing() }, i * 300L)
                 members.clear()
                 val arr = msg.optJSONArray("members")
                 if (arr != null) {
