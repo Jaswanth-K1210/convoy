@@ -41,7 +41,8 @@ class MusicSync(
     var status: String = ""
         private set
     var baseUrl: String = ""
-    private var ducked = false
+    @Volatile private var ducked = false
+    val isDucked: Boolean get() = ducked
 
     val isReady: Boolean get() = player != null
 
@@ -180,7 +181,7 @@ class MusicSync(
     }
 
     private fun applyVolume() {
-        val v = if (ducked) 0.15f else 1f
+        val v = if (ducked) DUCK_VOLUME else 1f
         try { player?.setVolume(v, v) } catch (_: IllegalStateException) {}
     }
 
@@ -250,3 +251,6 @@ class MusicSync(
         return name.substringBeforeLast('.').take(80).ifBlank { "Song" }
     }
 }
+
+/** Music volume while someone talks (0..1). Raise it if music disappears too much. */
+private const val DUCK_VOLUME = 0.08f

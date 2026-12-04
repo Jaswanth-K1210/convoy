@@ -7,7 +7,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
@@ -35,6 +37,7 @@ class JoinActivity : Activity() {
         val prefs = getSharedPreferences(ConvoyService.PREFS, Context.MODE_PRIVATE)
         nameInput.setText(prefs.getString("name", ""))
         roomInput.setText(prefs.getString("room", ""))
+        showRecentRooms(prefs.getString("recentRooms", "")!!)
 
         findViewById<Button>(R.id.newRoomBtn).setOnClickListener {
             val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -42,6 +45,25 @@ class JoinActivity : Activity() {
             status.text = "New room created. Share this code with your friends."
         }
         findViewById<Button>(R.id.joinBtn).setOnClickListener { tryJoin() }
+    }
+
+    private fun prefs() = getSharedPreferences(ConvoyService.PREFS, Context.MODE_PRIVATE)
+
+    /** Newest first, no duplicates, last 6 rooms, stored comma-separated (room codes are A-Z0-9 only). */
+    private fun addRecent(csv: String, room: String) =
+        (listOf(room) + csv.split(',').filter { it.isNotEmpty() && it != room }).take(6).joinToString(",")
+
+    private fun showRecentRooms(csv: String) {
+        val rooms = csv.split(',').filter { it.isNotEmpty() }
+        findViewById<View>(R.id.recentLabel).visibility = if (rooms.isEmpty()) View.GONE else View.VISIBLE
+        val row = findViewById<LinearLayout>(R.id.recentRooms)
+        for (r in rooms) {
+            row.addView(Button(this).apply {
+                text = r
+                isAllCaps = false
+                setOnClickListener { roomInput.setText(r); tryJoin() }
+            })
+        }
     }
 
     private fun tryJoin() {
@@ -56,6 +78,7 @@ class JoinActivity : Activity() {
             .putString("name", name)
             .putString("room", room)
             .putString("server", server)
+            .putString("recentRooms", addRecent(prefs().getString("recentRooms", "")!!, room))
             .apply()
 
         val needed = mutableListOf(

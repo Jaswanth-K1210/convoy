@@ -9,6 +9,7 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.NoiseSuppressor
 import android.os.Process
 import android.os.SystemClock
@@ -177,6 +178,7 @@ class AudioEngine(private val sendFrame: (ByteArray) -> Unit) {
         private fun loop() {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             var track: AudioTrack? = null
+            var boost: LoudnessEnhancer? = null
             try {
                 val minBuf = AudioTrack.getMinBufferSize(
                     SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
@@ -199,6 +201,10 @@ class AudioEngine(private val sendFrame: (ByteArray) -> Unit) {
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
                 track = t
+                // Make friends' voices louder than the music; the limiter in LoudnessEnhancer avoids clipping.
+                boost = try {
+                    LoudnessEnhancer(t.audioSessionId).apply { setTargetGain(VOICE_BOOST_MB); enabled = true }
+                } catch (_: Exception) { null }
                 t.play()
                 var buffering = true
                 while (alive) {
@@ -225,8 +231,12 @@ class AudioEngine(private val sendFrame: (ByteArray) -> Unit) {
             } finally {
                 try { track?.stop() } catch (_: Exception) {}
                 try { track?.release() } catch (_: Exception) {}
+                try { boost?.release() } catch (_: Exception) {}
                 players.remove(id, this)
             }
         }
     }
 }
+
+/** Extra loudness for incoming voice, in millibels (600 = +6 dB, about 2x). */
+private const val VOICE_BOOST_MB = 600

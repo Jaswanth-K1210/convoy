@@ -281,7 +281,7 @@ class ConvoyService : Service(), ConvoyClient.Callback {
             if (!running) return
             tick++
             val a = audio
-            music.setDucked(a != null && a.isAnyoneTalking())
+            updateDuck()
             if (tick % 3 == 0) music.sync(force = false)
             if (tick % 10 == 1 && connected) sendPing()
             if (tick % 5 == 0) refreshNotification()
@@ -362,6 +362,14 @@ class ConvoyService : Service(), ConvoyClient.Callback {
 
     override fun onAudio(senderId: String, data: ByteArray) {
         audio?.onIncoming(senderId, data)
+        // Duck on the first frame, not at the next 1 s tick, so the first words aren't drowned out.
+        if (!music.isDucked) main.post { updateDuck() }
+    }
+
+    /** Music drops while a friend talks, or while you hold push-to-talk (so your mic doesn't send the music). */
+    private fun updateDuck() {
+        // ponytail: open mic doesn't duck (it would keep music low the whole time); add voice detection if needed
+        music.setDucked(audio?.isAnyoneTalking() == true || pttDown)
     }
 
     private fun onPong(clientSent: Long, serverTime: Long) {
@@ -401,6 +409,7 @@ class ConvoyService : Service(), ConvoyClient.Callback {
     private fun updateTransmit() {
         val tx = hasMicPermission() && (pttDown || (openMic && !micMuted))
         audio?.setTransmit(tx)
+        updateDuck()
         notifyUpdate()
     }
 
