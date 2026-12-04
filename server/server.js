@@ -233,6 +233,9 @@ function handleMusic(room, info, msg) {
   const now = Date.now();
   const pos = Math.max(0, num(msg.pos) || 0);
   const a = msg.a;
+  // One DJ per room: whoever loaded the song controls it while they're still in the room.
+  const dj = room.music && room.music.djId;
+  if (dj && dj !== info.id && room.members.has(dj)) return;
   if (a === 'load') {
     const trackId = cleanStr(msg.trackId, 16);
     if (!room.tracks.has(trackId)) return;
@@ -244,6 +247,7 @@ function handleMusic(room, info, msg) {
       pos: 0,
       at: now,
       by: info.name,
+      djId: info.id,
     };
   } else if (!room.music) {
     return;

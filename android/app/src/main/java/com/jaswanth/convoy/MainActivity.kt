@@ -61,6 +61,7 @@ class MainActivity : Activity(), ConvoyService.Listener {
     private lateinit var musicSeek: SeekBar
     private lateinit var musicTime: TextView
     private lateinit var playBtn: Button
+    private lateinit var pickSongBtn: Button
     private lateinit var stopBtn: Button
     private lateinit var lastChat: TextView
     private lateinit var chatInput: EditText
@@ -107,6 +108,7 @@ class MainActivity : Activity(), ConvoyService.Listener {
         musicSeek = findViewById(R.id.musicSeek)
         musicTime = findViewById(R.id.musicTime)
         playBtn = findViewById(R.id.playBtn)
+        pickSongBtn = findViewById(R.id.pickSongBtn)
         stopBtn = findViewById(R.id.stopBtn)
         lastChat = findViewById(R.id.lastChat)
         chatInput = findViewById(R.id.chatInput)
@@ -122,7 +124,7 @@ class MainActivity : Activity(), ConvoyService.Listener {
         findViewById<Button>(R.id.fitBtn).setOnClickListener { fitAll() }
         findViewById<Button>(R.id.shareBtn).setOnClickListener { invite() }
         findViewById<Button>(R.id.leaveBtn).setOnClickListener { confirmLeave() }
-        findViewById<Button>(R.id.pickSongBtn).setOnClickListener { pickSong() }
+        pickSongBtn.setOnClickListener { pickSong() }
         findViewById<Button>(R.id.sendBtn).setOnClickListener { sendChat() }
         chatInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND) {
@@ -367,12 +369,15 @@ class MainActivity : Activity(), ConvoyService.Listener {
             st == null && ms.status.isNotEmpty() -> ms.status
             st == null -> "♪ No song. Tap \"Share a song\" to play one for everyone"
             ms.status.isNotEmpty() -> "♪ ${st.title} · ${ms.status}"
-            else -> "♪ ${st.title}" + if (st.by.isNotEmpty()) " · ${if (st.playing) "played" else "paused"} by ${st.by}" else ""
+            else -> "♪ ${st.title}" + if (st.by.isNotEmpty()) " · DJ ${st.by}${if (st.playing) "" else " (paused)"}" else ""
         }
+        // Mirrors the server's one-DJ rule so other members see disabled controls instead of dead buttons.
+        val canControl = st == null || st.djId.isEmpty() || st.djId == s.myId || !s.members.containsKey(st.djId)
+        pickSongBtn.isEnabled = canControl
         playBtn.text = if (st?.playing == true) "Pause" else "Play"
-        playBtn.isEnabled = st != null && ms.isReady
-        stopBtn.isEnabled = st != null
-        musicSeek.isEnabled = st != null && ms.isReady
+        playBtn.isEnabled = canControl && st != null && ms.isReady
+        stopBtn.isEnabled = canControl && st != null
+        musicSeek.isEnabled = canControl && st != null && ms.isReady
         val dur = ms.durationMs
         val pos = if (st == null) 0L else ms.positionMs
         if (!userSeeking) {

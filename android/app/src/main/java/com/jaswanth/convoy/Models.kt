@@ -31,6 +31,7 @@ data class MusicState(
     val pos: Long, // position in ms at server time `at`
     val at: Long,  // server time (ms)
     val by: String,
+    val djId: String, // only this member may control playback while they're in the room
 ) {
     companion object {
         fun from(o: JSONObject?): MusicState? {
@@ -45,6 +46,7 @@ data class MusicState(
                 pos = o.optLong("pos", 0L),
                 at = o.optLong("at", 0L),
                 by = o.optString("by", ""),
+                djId = o.optString("djId", ""),
             )
         }
     }

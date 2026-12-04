@@ -80,11 +80,13 @@ function client(id, name) {
   const part = await fetch(BASE + m1.s.url, { headers: { Range: 'bytes=10-19' } });
   assert.strictEqual(part.status, 206);
   assert.strictEqual(Buffer.from(await part.arrayBuffer()).length, 10);
-  b.send({ t: 'music', a: 'play', pos: 5000 });
-  const m2 = await a.wait((m) => m.t === 'music' && m.s && m.s.playing);
+  assert.strictEqual(m1.s.djId, a.id);
+  b.send({ t: 'music', a: 'stop' }); // not the DJ: must be ignored
+  a.send({ t: 'music', a: 'play', pos: 5000 });
+  const m2 = await b.wait((m) => m.t === 'music' && (!m.s || m.s.playing));
+  assert.ok(m2.s, 'non-DJ stop was not ignored');
   assert.strictEqual(m2.s.pos, 5000);
-  assert.strictEqual(m2.s.by, 'Ravi');
-  console.log('ok music sync');
+  console.log('ok music sync (only the DJ controls it)');
 
   // chat
   b.send({ t: 'chat', text: 'Chai stop at next dhaba?' });
