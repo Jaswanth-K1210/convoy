@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Convoy"
+            android:textColor="@color/accent"
+            android:textSize="40sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="28dp"
+            android:text="Walkie-talkie, live map and shared music for your road trip."
+            android:textColor="@color/text_dim"
+            android:textSize="15sp" />
+
+        <TextView
+            style="@style/JoinLabel"
+            android:text="Your name" />
+
+        <EditText
+            android:id="@+id/nameInput"
+            style="@style/JoinInput"
+            android:hint="e.g. Jaswanth"
+            android:inputType="textPersonName|textCapWords"
+            android:maxLength="24" />
+
+        <TextView
+            style="@style/JoinLabel"
+            android:text="Room code (same for everyone in the trip)" />
+
+        <EditText
+            android:id="@+id/roomInput"
+            style="@style/JoinInput"
+            android:hint="e.g. GOA26"
+            android:inputType="textCapCharacters|textNoSuggestions"
+            android:maxLength="12" />
+
+        <TextView
+            style="@style/JoinLabel"
+            android:text="Server address" />
+
+        <EditText
+            android:id="@+id/serverInput"
+            style="@style/JoinInput"
+            android:hint="https://your-convoy.onrender.com"
+            android:inputType="textUri|textNoSuggestions" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/newRoomBtn"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="New room" />
+
+            <Button
+                android:id="@+id/joinBtn"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/accent"
+                android:text="Join"
+                android:textColor="#000000"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/joinStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:textColor="@color/text_dim"
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="Tip: allow Microphone, Location and Notifications. Keep the app connected while driving; it runs in the background with the screen off."
+            android:textColor="@color/text_dim"
+            android:textSize="12sp" />
+    </LinearLayout>
+</ScrollView>

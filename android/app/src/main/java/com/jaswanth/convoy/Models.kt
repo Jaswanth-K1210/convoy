@@ -1,0 +1,51 @@
+package com.jaswanth.convoy
+
+import org.json.JSONObject
+
+class Member(val id: String, var name: String) {
+    var lat: Double = Double.NaN
+    var lng: Double = Double.NaN
+    var speedKmh: Double = Double.NaN
+    var heading: Double = Double.NaN
+    var updatedAt: Long = 0L // local time of last location update
+
+    val hasLocation: Boolean get() = !lat.isNaN() && !lng.isNaN()
+
+    fun update(o: JSONObject) {
+        name = o.optString("name", name)
+        if (!o.isNull("lat") && !o.isNull("lng")) {
+            lat = o.optDouble("lat", Double.NaN)
+            lng = o.optDouble("lng", Double.NaN)
+            speedKmh = if (o.isNull("speed")) Double.NaN else o.optDouble("speed", Double.NaN)
+            heading = if (o.isNull("heading")) Double.NaN else o.optDouble("heading", Double.NaN)
+            updatedAt = System.currentTimeMillis()
+        }
+    }
+}
+
+data class MusicState(
+    val trackId: String,
+    val title: String,
+    val url: String,
+    val playing: Boolean,
+    val pos: Long, // position in ms at server time `at`
+    val at: Long,  // server time (ms)
+    val by: String,
+) {
+    companion object {
+        fun from(o: JSONObject?): MusicState? {
+            if (o == null) return null
+            val id = o.optString("trackId", "")
+            if (id.isEmpty()) return null
+            return MusicState(
+                trackId = id,
+                title = o.optString("title", "Song"),
+                url = o.optString("url", "/track/$id"),
+                playing = o.optBoolean("playing", false),
+                pos = o.optLong("pos", 0L),
+                at = o.optLong("at", 0L),
+                by = o.optString("by", ""),
+            )
+        }
+    }
+}
