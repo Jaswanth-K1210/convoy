@@ -64,7 +64,8 @@ class MusicSync(
 
     fun apply(newState: MusicState?) {
         state = newState
-        if (newState == null) {
+        if (newState == null || newState.isLink) {
+            // Link songs play in each person's own music app, not in Convoy.
             releasePlayer()
             loadedTrack = null
             status = ""

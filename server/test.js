@@ -104,6 +104,14 @@ function client(id, name) {
   await new Promise((r) => a.ws.on('close', r));
   console.log('ok reconnect');
 
+  // streaming link: only real music-app links, then everyone gets a link card
+  a2.send({ t: 'music', a: 'link', url: 'https://evil.example.com/x' }); // ignored
+  a2.send({ t: 'music', a: 'link', url: 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT' });
+  const ln = await b.wait((m) => m.t === 'music' && m.s && m.s.kind === 'link');
+  assert.strictEqual(ln.s.url, 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT');
+  assert.strictEqual(ln.s.djId, a.id);
+  console.log('ok music link');
+
   // leave
   b.ws.close();
   const left = await a2.wait((m) => m.t === 'left' && m.id === b.id);

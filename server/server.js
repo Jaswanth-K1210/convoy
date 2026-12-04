@@ -229,6 +229,77 @@ function handleLoc(room, info, msg) {
   broadcast(room, { t: 'member', m: publicInfo(info) }, info.id);
 }
 
+const LINK_RE = /^https:\/\/(open\.spotify\.com|spotify\.link|music\.apple\.com|music\.youtube\.com|(www\.|m\.)?youtube\.com|youtu\.be)\//;
+
+/**
+ * Same song on every service, from free public sources (song.link's free API was shut down):
+ * read "song + artist" from the shared link, then build a link for each app.
+ * Apple Music gets an exact link (iTunes Search API); Spotify / YouTube Music open their search
+ * for "song artist", where the right track is the top result. Never throws.
+ */
+async function resolveLink(url) {
+  try {
+    const meta = await linkMeta(url);
+    if (!meta) return { title: 'Song' };
+    const q = [meta.song, meta.artist].filter(Boolean).join(' ');
+    const host = new URL(url).hostname;
+    const links = {
+      spotify: /spotify/.test(host) ? url : 'https://open.spotify.com/search/' + encodeURIComponent(q),
+      youtubeMusic: /youtu/.test(host) ? url.replace('://www.youtube.com', '://music.youtube.com').replace('://youtu.be/', '://music.youtube.com/watch?v=')
+        : 'https://music.youtube.com/search?q=' + encodeURIComponent(q),
+    };
+    links.appleMusic = /apple/.test(host) ? url : await appleMusicUrl(q);
+    if (!links.appleMusic) delete links.appleMusic;
+    const title = [meta.song, meta.artist].filter(Boolean).join(' – ').slice(0, 80) || 'Song';
+    return { title, links };
+  } catch {
+    return { title: 'Song' };
+  }
+}
+
+async function getText(url) {
+  const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(8000) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.text();
+}
+
+const decodeHtml = (t) => t.replace(/&amp;/g, '&').replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+
+async function linkMeta(url) {
+  const host = new URL(url).hostname;
+  if (/spotify/.test(host)) {
+    const html = await getText(url);
+    const og = (p) => { const m = html.match(new RegExp(`<meta property="og:${p}" content="([^"]*)"`)); return m ? decodeHtml(m[1]) : ''; };
+    return { song: og('title'), artist: og('description').split(' · ')[0] }; // "Artist · Album · Song · Year"
+  }
+  if (/youtu/.test(host)) {
+    const j = JSON.parse(await getText('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(url)));
+    const artist = String(j.author_name || '').replace(/ - Topic$/, '');
+    let song = String(j.title || '').replace(/\s*[([](official|lyric|audio|video|4k|hd|visualizer)[^)\]]*[)\]]/gi, '').trim();
+    if (artist && song.toLowerCase().startsWith(artist.toLowerCase() + ' - ')) song = song.slice(artist.length + 3);
+    return { song, artist };
+  }
+  if (/apple/.test(host)) {
+    const u = new URL(url);
+    const id = u.searchParams.get('i') || u.pathname.split('/').pop();
+    if (!/^\d+$/.test(id)) return null;
+    const j = JSON.parse(await getText(`https://itunes.apple.com/lookup?id=${id}&country=in`));
+    const t = (j.results || [])[0];
+    return t ? { song: t.trackName || t.collectionName, artist: t.artistName } : null;
+  }
+  return null;
+}
+
+async function appleMusicUrl(q) {
+  try {
+    const j = JSON.parse(await getText('https://itunes.apple.com/search?entity=song&limit=1&country=in&term=' + encodeURIComponent(q)));
+    const t = (j.results || [])[0];
+    return t && t.trackViewUrl ? t.trackViewUrl.split('&uo=')[0] : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Lead time for scheduled play/seek. Must exceed one-way latency to the slowest phone (Render Singapore ↔ India ~50-150 ms). */
 const START_LEAD_MS = 400;
 
@@ -252,6 +323,17 @@ function handleMusic(room, info, msg) {
       by: info.name,
       djId: info.id,
     };
+  } else if (a === 'link') {
+    // Streaming-app song: everyone opens it in their own app (Spotify / Apple Music / YouTube Music).
+    const url = cleanStr(msg.url, 400);
+    if (!LINK_RE.test(url)) return;
+    const music = { kind: 'link', url, title: 'Finding song…', links: {}, playing: true, pos: 0, at: now, by: info.name, djId: info.id };
+    room.music = music;
+    resolveLink(url).then((r) => {
+      if (room.music !== music) return; // DJ moved on meanwhile
+      Object.assign(music, r);
+      broadcast(room, { t: 'music', s: music });
+    });
   } else if (!room.music) {
     return;
   } else if (a === 'play') {

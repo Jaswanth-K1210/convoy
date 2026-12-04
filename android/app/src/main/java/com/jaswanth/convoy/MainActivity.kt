@@ -42,6 +42,8 @@ class MainActivity : Activity(), ConvoyService.Listener {
     companion object {
         const val EXTRA_STARTING = "starting"
         private const val REQ_PICK_SONG = 11
+        private const val APK_URL = "https://github.com/Jaswanth-K1210/convoy/releases/latest/download/Convoy.apk"
+        private val APP_NAMES = linkedMapOf("spotify" to "Spotify", "appleMusic" to "Apple Music", "youtubeMusic" to "YouTube Music")
         private const val REQ_PERMS = 12
         private val PALETTE = intArrayOf(
             0xFF1E88E5.toInt(), 0xFF43A047.toInt(), 0xFF8E24AA.toInt(), 0xFFF4511E.toInt(),
@@ -134,7 +136,17 @@ class MainActivity : Activity(), ConvoyService.Listener {
         }
         playBtn.setOnClickListener {
             val s = svc ?: return@setOnClickListener
-            if (s.music.state?.playing == true) s.musicPause() else s.musicPlay()
+            val st = s.music.state
+            when {
+                st?.isLink == true -> openInMyApp(st, choose = false)
+                st?.playing == true -> s.musicPause()
+                else -> s.musicPlay()
+            }
+        }
+        playBtn.setOnLongClickListener {
+            val st = svc?.music?.state
+            if (st?.isLink == true) openInMyApp(st, choose = true)
+            true
         }
         stopBtn.setOnClickListener { svc?.musicStop() }
         musicSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -374,6 +386,16 @@ class MainActivity : Activity(), ConvoyService.Listener {
         // Mirrors the server's one-DJ rule so other members see disabled controls instead of dead buttons.
         val canControl = st == null || st.djId.isEmpty() || st.djId == s.myId || !s.members.containsKey(st.djId)
         pickSongBtn.isEnabled = canControl
+        if (st != null && st.isLink) {
+            musicTitle.text = "♪ ${st.title} · DJ ${st.by}"
+            playBtn.text = "Open in my app"
+            playBtn.isEnabled = true
+            stopBtn.isEnabled = canControl
+            musicSeek.isEnabled = false
+            musicSeek.progress = 0
+            musicTime.text = ""
+            return
+        }
         playBtn.text = if (st?.playing == true) "Pause" else "Play"
         playBtn.isEnabled = canControl && st != null && ms.isReady
         stopBtn.isEnabled = canControl && st != null
@@ -410,7 +432,7 @@ class MainActivity : Activity(), ConvoyService.Listener {
 
     private fun invite() {
         val s = svc ?: return
-        val text = "Join our road trip on Convoy!\n\nRoom: ${s.room}\nServer: ${s.server}\n\nOpen the Convoy app, enter your name, this room code and server, then tap Join."
+        val text = "Join our road trip on Convoy!\n\n1. Install: $APK_URL\n2. Open Convoy, enter your name and room code ${s.room}, tap Join."
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Invite friends"))
     }
 
@@ -434,6 +456,52 @@ class MainActivity : Activity(), ConvoyService.Listener {
     }
 
     private fun pickSong() {
+        val input = EditText(this).apply {
+            hint = "Spotify, Apple Music or YouTube Music link"
+            isSingleLine = true
+            val clip = getSystemService(android.content.ClipboardManager::class.java)?.primaryClip
+            val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
+            if (text.startsWith("https://")) setText(text.trim())
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Play a song for everyone")
+            .setMessage("Paste a song link (in your music app: Share → Copy link). Everyone opens it in their own app.\n\nOr pick an MP3 from your phone for perfectly synced playback.")
+            .setView(input)
+            .setPositiveButton("Share link") { _, _ ->
+                val url = input.text.toString().trim()
+                if (url.startsWith("https://")) svc?.shareLink(url)
+                else Toast.makeText(this, "Paste a link starting with https://", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Pick MP3 file") { _, _ -> pickSongFile() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Opens the DJ's song in the music app this person uses (asked once, remembered; long-press to change). */
+    private fun openInMyApp(st: MusicState, choose: Boolean) {
+        val prefs = getSharedPreferences(ConvoyService.PREFS, MODE_PRIVATE)
+        val options = APP_NAMES.keys.filter { st.links.containsKey(it) }
+        val saved = prefs.getString("musicApp", null)
+        if (!choose && saved != null && st.links.containsKey(saved)) return openUrl(st.links.getValue(saved))
+        if (options.isEmpty()) return openUrl(st.url) // song lookup failed: open the original link
+        AlertDialog.Builder(this)
+            .setTitle("Which music app do you use?")
+            .setItems(options.map { APP_NAMES.getValue(it) }.toTypedArray()) { _, i ->
+                prefs.edit().putString("musicApp", options[i]).apply()
+                openUrl(st.links.getValue(options[i]))
+            }
+            .show()
+    }
+
+    private fun openUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        } catch (e: Exception) {
+            Toast.makeText(this, "No app can open this link", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun pickSongFile() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("audio/*")

@@ -14,6 +14,8 @@ import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
@@ -371,7 +373,25 @@ class ConvoyService : Service(), ConvoyClient.Callback {
     /** Music drops while a friend talks, or while you hold push-to-talk (so your mic doesn't send the music). */
     private fun updateDuck() {
         // ponytail: open mic doesn't duck (it would keep music low the whole time); add voice detection if needed
-        music.setDucked(audio?.isAnyoneTalking() == true || pttDown)
+        val duck = audio?.isAnyoneTalking() == true || pttDown
+        music.setDucked(duck)
+        setOtherAppsDucked(duck)
+    }
+
+    // Spotify / Apple Music / YouTube Music play outside Convoy. Taking "may duck" audio focus makes
+    // Android lower them while someone talks; releasing it brings them back.
+    private val duckFocus by lazy {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .build()
+    }
+    private var holdingDuckFocus = false
+
+    private fun setOtherAppsDucked(duck: Boolean) {
+        if (duck == holdingDuckFocus) return
+        holdingDuckFocus = duck
+        val am = getSystemService(AudioManager::class.java) ?: return
+        if (duck) am.requestAudioFocus(duckFocus) else am.abandonAudioFocusRequest(duckFocus)
     }
 
     private fun onPong(clientSent: Long, serverTime: Long) {
@@ -440,6 +460,9 @@ class ConvoyService : Service(), ConvoyClient.Callback {
     fun musicPause() = sendMusic("pause", music.positionMs)
     fun musicSeek(posMs: Long) = sendMusic("seek", posMs)
     fun musicStop() = sendMusic("stop", 0)
+    fun shareLink(url: String) {
+        client?.send(JSONObject().put("t", "music").put("a", "link").put("url", url))
+    }
 
     private fun sendMusic(action: String, pos: Long) {
         client?.send(JSONObject().put("t", "music").put("a", action).put("pos", pos))
