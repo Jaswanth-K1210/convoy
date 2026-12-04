@@ -2,6 +2,7 @@ services:
   - type: web
     name: convoy-server
     runtime: node
+    region: singapore
     rootDir: server
     plan: free
     buildCommand: npm install
