@@ -49,16 +49,6 @@
             android:inputType="textCapCharacters|textNoSuggestions"
             android:maxLength="12" />
 
-        <TextView
-            style="@style/JoinLabel"
-            android:text="Server address" />
-
-        <EditText
-            android:id="@+id/serverInput"
-            style="@style/JoinInput"
-            android:hint="https://your-convoy.onrender.com"
-            android:inputType="textUri|textNoSuggestions" />
-
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

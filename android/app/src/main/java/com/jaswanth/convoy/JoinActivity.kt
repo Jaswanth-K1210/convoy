@@ -12,11 +12,13 @@ import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 
+// Relay server on Render (render.yaml). Change this and rebuild if the server moves.
+private const val SERVER_URL = "https://convoy-server-60ll.onrender.com"
+
 class JoinActivity : Activity() {
 
     private lateinit var nameInput: EditText
     private lateinit var roomInput: EditText
-    private lateinit var serverInput: EditText
     private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,13 +30,11 @@ class JoinActivity : Activity() {
         setContentView(R.layout.activity_join)
         nameInput = findViewById(R.id.nameInput)
         roomInput = findViewById(R.id.roomInput)
-        serverInput = findViewById(R.id.serverInput)
         status = findViewById(R.id.joinStatus)
 
         val prefs = getSharedPreferences(ConvoyService.PREFS, Context.MODE_PRIVATE)
         nameInput.setText(prefs.getString("name", ""))
         roomInput.setText(prefs.getString("room", ""))
-        serverInput.setText(prefs.getString("server", ""))
 
         findViewById<Button>(R.id.newRoomBtn).setOnClickListener {
             val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -47,11 +47,10 @@ class JoinActivity : Activity() {
     private fun tryJoin() {
         val name = nameInput.text.toString().trim()
         val room = roomInput.text.toString().trim().uppercase()
-        val server = ConvoyService.normalizeServer(serverInput.text.toString())
+        val server = SERVER_URL
         when {
             name.isEmpty() -> { nameInput.error = "Enter your name"; return }
             !Regex("^[A-Z0-9]{3,12}$").matches(room) -> { roomInput.error = "3 to 12 letters/numbers"; return }
-            server.length < 12 -> { serverInput.error = "Enter your server address"; return }
         }
         getSharedPreferences(ConvoyService.PREFS, Context.MODE_PRIVATE).edit()
             .putString("name", name)

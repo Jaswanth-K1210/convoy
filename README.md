@@ -50,7 +50,7 @@ Every build is signed with the same key (`android/app/convoy.keystore`), so new 
 ## 3. Use it on the trip
 
 1. Install the APK. Android will ask you to allow installs from your browser or file manager.
-2. Open Convoy and enter your name, a room code (tap **New room** and share it), and the server URL.
+2. Open Convoy and enter your name and a room code (tap **New room** and share it). The server URL is built in (`SERVER_URL` in `JoinActivity.kt`); change it there and rebuild if you deploy your own server.
 3. Allow **Microphone**, **Location** and **Notifications**.
 4. Everyone in the same room sees each other on the map. Hold the button to talk.
 
