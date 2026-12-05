@@ -23,6 +23,7 @@ import android.os.Binder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.util.Log
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -41,6 +42,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 class ConvoyService : Service(), ConvoyClient.Callback {
 
     companion object {
+        private const val TAG = "Convoy"
         const val ACTION_START = "com.jaswanth.convoy.START"
         const val ACTION_STOP = "com.jaswanth.convoy.STOP"
         private const val CHANNEL_ID = "convoy"
@@ -60,7 +62,8 @@ class ConvoyService : Service(), ConvoyClient.Callback {
 
     interface Listener {
         fun onConvoyUpdate()
-        fun onChat(from: String, text: String)
+        /** Short notice for the user (shown as a toast): streaming problems, destination set, server errors. */
+        fun onNotice(text: String)
         fun onLeft()
     }
 
@@ -82,7 +85,6 @@ class ConvoyService : Service(), ConvoyClient.Callback {
         private set
 
     val members = LinkedHashMap<String, Member>()
-    val chatLog = ArrayList<String>()
     var dest: Destination? = null
         private set
     var myLocation: Location? = null
@@ -196,7 +198,10 @@ class ConvoyService : Service(), ConvoyClient.Callback {
             if (projecting) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             try {
                 startForeground(NOTIFICATION_ID, notification, types)
+                Log.i(TAG, "foreground types=0x${Integer.toHexString(types)} projecting=$projecting")
             } catch (e: Exception) {
+                Log.w(TAG, "startForeground(types=0x${Integer.toHexString(types)}) failed, falling back", e)
+                if (projecting) notice("⚠ Android didn't allow music capture in the background: ${e.message}")
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             }
         } else {
@@ -366,20 +371,10 @@ class ConvoyService : Service(), ConvoyClient.Callback {
             }
             "music" -> applyMusic(MusicState.from(msg.optJSONObject("s")))
             "pong" -> onPong(msg.optLong("c"), msg.optLong("s"))
-            "chat" -> {
-                val from = msg.optString("from", "?")
-                val text = msg.optString("text")
-                chatLog.add("$from: $text")
-                while (chatLog.size > 50) chatLog.removeAt(0)
-                if (msg.optString("id") != myId) {
-                    try { tone?.startTone(ToneGenerator.TONE_PROP_ACK, 120) } catch (_: Exception) {}
-                }
-                listeners.forEach { it.onChat(from, text) }
-            }
-            "error" -> chatLog.add("⚠ ${msg.optString("msg")}")
+            "error" -> notice("⚠ ${msg.optString("msg")}")
             "dest" -> {
                 dest = Destination.from(msg.optJSONObject("d"))
-                dest?.let { chatLog.add("🧭 ${it.by} set the destination: ${it.name}") }
+                dest?.let { notice("🧭 ${it.by} set the destination: ${it.name}") }
             }
         }
         notifyUpdate()
@@ -469,6 +464,9 @@ class ConvoyService : Service(), ConvoyClient.Callback {
 
     val micError: String? get() = audio?.micError
 
+    /** elapsedRealtime of this member's last voice frame, or null if they haven't spoken. */
+    fun lastSpokeAt(memberId: String): Long? = audio?.lastVoiceAt?.get(memberId)
+
     fun isTalking(memberId: String, windowMs: Long = 700): Boolean {
         val t = audio?.lastVoiceAt?.get(memberId) ?: return false
         return SystemClock.elapsedRealtime() - t < windowMs
@@ -478,12 +476,11 @@ class ConvoyService : Service(), ConvoyClient.Callback {
         try { tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 60) } catch (_: Exception) {}
     }
 
-    // ------------------------------------------------------------------ chat + music controls
+    // ------------------------------------------------------------------ music controls
 
-    fun sendChat(text: String) {
-        val t = text.trim()
-        if (t.isEmpty()) return
-        client?.send(JSONObject().put("t", "chat").put("text", t))
+    private fun notice(text: String) {
+        Log.i(TAG, "notice: $text")
+        main.post { listeners.forEach { it.onNotice(text) } }
     }
 
     fun musicPlay() = sendMusic("play", music.positionMs)
@@ -506,15 +503,17 @@ class ConvoyService : Service(), ConvoyClient.Callback {
         stopStreaming(sendStop = false)
         projecting = true
         startInForeground() // must carry the mediaProjection type before getMediaProjection on Android 14+
+        Log.i(TAG, "stream: consent ok, getting projection")
         val p = try {
             getSystemService(MediaProjectionManager::class.java).getMediaProjection(resultCode, data)
         } catch (e: Exception) {
+            Log.w(TAG, "stream: getMediaProjection failed", e)
             null
         }
         if (p == null) {
             projecting = false
             startInForeground()
-            chatLog.add("⚠ Couldn't start music streaming")
+            notice("⚠ Couldn't start music streaming (Android refused the capture)")
             notifyUpdate()
             return
         }
@@ -525,9 +524,11 @@ class ConvoyService : Service(), ConvoyClient.Callback {
             override fun onStop() { main.post { if (projection === p) stopStreaming(sendStop = true) } }
         }, main)
         projection = p
+        Log.i(TAG, "stream: capture starting")
         streamSender = StreamSender(p, { frame -> client?.sendAudio(frame) }) { err ->
+            Log.w(TAG, "stream: sender error: $err")
             main.post {
-                chatLog.add("⚠ Music streaming stopped: $err")
+                notice("⚠ Music streaming stopped: $err")
                 stopStreaming(sendStop = true)
             }
         }.also { it.start() }
@@ -537,6 +538,7 @@ class ConvoyService : Service(), ConvoyClient.Callback {
 
     fun stopStreaming(sendStop: Boolean) {
         val wasStreaming = streamSender != null || projection != null
+        if (wasStreaming) Log.i(TAG, "stream: stopping (sendStop=$sendStop)")
         streamSender?.stop()
         streamSender = null
         val p = projection

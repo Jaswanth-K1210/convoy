@@ -1,4 +1,4 @@
-// End-to-end test: two simulated phones join a room, share location, relay audio, sync music, chat.
+// End-to-end test: two simulated phones join a room, share location, relay audio, sync music.
 process.env.PORT = process.env.PORT || '18080';
 const assert = require('assert');
 const WebSocket = require('ws');
@@ -89,11 +89,10 @@ function client(id, name) {
   assert.ok(m2.s.at > Date.now(), 'play should be scheduled in the future');
   console.log('ok music sync (only the DJ controls it)');
 
-  // chat
+  // chat was removed: a chat message must not be relayed
   b.send({ t: 'chat', text: 'Chai stop at next dhaba?' });
-  const c = await a.wait((m) => m.t === 'chat');
-  assert.strictEqual(c.from, 'Ravi');
-  console.log('ok chat');
+  await assert.rejects(a.wait((m) => m.t === 'chat', 300), /timeout/, 'chat should be gone');
+  console.log('ok no chat');
 
   // reconnect with same id replaces old socket, keeps location
   const a2 = client('phone-a', 'Jaswanth');

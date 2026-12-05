@@ -1,5 +1,5 @@
 // Convoy relay server
-// - WebSocket /ws : rooms, member locations, push-to-talk audio relay, music sync, chat, clock sync
+// - WebSocket /ws : rooms, member locations, push-to-talk audio relay, music sync, destination, clock sync
 // - POST /upload?room=CODE : upload a song (raw body), returns { trackId }
 // - GET  /track/:id        : download a song (supports Range)
 // - GET  /health           : health check
@@ -182,11 +182,6 @@ wss.on('connection', (ws) => {
           room.dest = { name, lat, lng, by: entry.info.name, at: Date.now() };
         }
         broadcast(room, { t: 'dest', d: room.dest });
-        return;
-      }
-      case 'chat': {
-        const text = cleanStr(msg.text, 300);
-        if (text) broadcast(room, { t: 'chat', id: entry.info.id, from: entry.info.name, text, ts: Date.now() });
         return;
       }
       default: return;

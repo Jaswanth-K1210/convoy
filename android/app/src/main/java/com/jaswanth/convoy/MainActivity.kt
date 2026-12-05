@@ -65,15 +65,13 @@ class MainActivity : Activity(), ConvoyService.Listener {
     private lateinit var roomTitle: TextView
     private lateinit var connStatus: TextView
     private lateinit var mySpeed: TextView
-    private lateinit var memberList: LinearLayout
+    private lateinit var talkLine: TextView
     private lateinit var musicTitle: TextView
     private lateinit var musicSeek: SeekBar
     private lateinit var musicTime: TextView
     private lateinit var playBtn: Button
     private lateinit var pickSongBtn: Button
     private lateinit var stopBtn: Button
-    private lateinit var lastChat: TextView
-    private lateinit var chatInput: EditText
     private lateinit var openMicSwitch: Switch
     private lateinit var openMicLabel: TextView
     private lateinit var pttBtn: TextView
@@ -110,15 +108,13 @@ class MainActivity : Activity(), ConvoyService.Listener {
         roomTitle = findViewById(R.id.roomTitle)
         connStatus = findViewById(R.id.connStatus)
         mySpeed = findViewById(R.id.mySpeed)
-        memberList = findViewById(R.id.memberList)
+        talkLine = findViewById(R.id.talkLine)
         musicTitle = findViewById(R.id.musicTitle)
         musicSeek = findViewById(R.id.musicSeek)
         musicTime = findViewById(R.id.musicTime)
         playBtn = findViewById(R.id.playBtn)
         pickSongBtn = findViewById(R.id.pickSongBtn)
         stopBtn = findViewById(R.id.stopBtn)
-        lastChat = findViewById(R.id.lastChat)
-        chatInput = findViewById(R.id.chatInput)
         openMicSwitch = findViewById(R.id.openMicSwitch)
         openMicLabel = findViewById(R.id.openMicLabel)
         pttBtn = findViewById(R.id.pttBtn)
@@ -148,13 +144,6 @@ class MainActivity : Activity(), ConvoyService.Listener {
         findViewById<Button>(R.id.shareBtn).setOnClickListener { invite() }
         findViewById<Button>(R.id.leaveBtn).setOnClickListener { confirmLeave() }
         pickSongBtn.setOnClickListener { pickSong() }
-        findViewById<Button>(R.id.sendBtn).setOnClickListener { sendChat() }
-        chatInput.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEND) {
-                sendChat()
-                true
-            } else false
-        }
         playBtn.setOnClickListener {
             val s = svc ?: return@setOnClickListener
             val st = s.music.state
@@ -277,9 +266,8 @@ class MainActivity : Activity(), ConvoyService.Listener {
         render()
     }
 
-    override fun onChat(from: String, text: String) {
-        if (from != svc?.myName) Toast.makeText(this, "$from: $text", Toast.LENGTH_SHORT).show()
-        render()
+    override fun onNotice(text: String) {
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show()
     }
 
     override fun onLeft() {
@@ -307,12 +295,9 @@ class MainActivity : Activity(), ConvoyService.Listener {
                 else -> "${s.mySpeedKmh.toInt()} km/h"
             }
 
-            renderMembers(s)
+            renderTalkLine(s)
             renderMap(s)
             renderMusic(s)
-
-            lastChat.text = s.chatLog.takeLast(2).joinToString("\n")
-            lastChat.visibility = if (s.chatLog.isEmpty()) View.GONE else View.VISIBLE
 
             openMicSwitch.isChecked = s.openMic
             openMicLabel.text = if (s.openMic) "Open mic\nON" else "Open mic\n(group call)"
@@ -335,41 +320,29 @@ class MainActivity : Activity(), ConvoyService.Listener {
         }
     }
 
-    private fun renderMembers(s: ConvoyService) {
-        memberList.removeAllViews()
-        val me = s.myLocation
-        if (s.members.isEmpty()) {
-            memberList.addView(row("Waiting for friends to join room ${s.room}…", getColor(R.color.text_dim)))
-            return
-        }
-        val now = System.currentTimeMillis()
-        for (m in s.members.values) {
-            val talking = s.isTalking(m.id)
-            val parts = ArrayList<String>()
-            if (m.hasLocation) {
-                parts.add(if (m.speedKmh.isNaN()) "-- km/h" else "${m.speedKmh.toInt()} km/h")
-                if (me != null) {
-                    val d = FloatArray(1)
-                    Location.distanceBetween(me.latitude, me.longitude, m.lat, m.lng, d)
-                    parts.add(fmtDistance(d[0]) + " away")
-                }
-                val ago = (now - m.updatedAt) / 1000
-                if (ago > 15) parts.add("seen ${fmtAgo(ago)} ago")
-            } else {
-                parts.add("no location yet")
+    /** One line: who is talking now, else who spoke last, else how many are in the convoy. */
+    private fun renderTalkLine(s: ConvoyService) {
+        val talking = s.members.values.filter { s.isTalking(it.id) }.map { it.name }
+        val now = android.os.SystemClock.elapsedRealtime()
+        val last = s.members.values.mapNotNull { m -> s.lastSpokeAt(m.id)?.let { m to it } }.maxByOrNull { it.second }
+        when {
+            s.members.isEmpty() -> {
+                talkLine.text = "Waiting for friends to join room ${s.room}…"
+                talkLine.setTextColor(getColor(R.color.text_dim))
             }
-            val prefix = if (talking) "🔊 " else "● "
-            val color = if (talking) getColor(R.color.live) else colorFor(m.id)
-            memberList.addView(row("$prefix${m.name}   " + parts.joinToString(" · "), color))
+            talking.isNotEmpty() -> {
+                talkLine.text = "🔊 ${talking.joinToString(", ")} talking"
+                talkLine.setTextColor(getColor(R.color.live))
+            }
+            last != null && now - last.second < 10 * 60_000 -> {
+                talkLine.text = "${last.first.name} spoke ${fmtAgo((now - last.second) / 1000)} ago · ${s.members.size + 1} in convoy"
+                talkLine.setTextColor(colorFor(last.first.id))
+            }
+            else -> {
+                talkLine.text = "${s.members.size + 1} in convoy · nobody talking"
+                talkLine.setTextColor(getColor(R.color.text_dim))
+            }
         }
-    }
-
-    private fun row(text: String, color: Int): TextView = TextView(this).apply {
-        this.text = text
-        setTextColor(color)
-        textSize = 15f
-        setPadding(0, 6, 0, 6)
-        maxLines = 1
     }
 
     private fun renderMap(s: ConvoyService) {
@@ -502,13 +475,6 @@ class MainActivity : Activity(), ConvoyService.Listener {
             }
             .setNegativeButton("Stay", null)
             .show()
-    }
-
-    private fun sendChat() {
-        val text = chatInput.text.toString()
-        if (text.isBlank()) return
-        svc?.sendChat(text)
-        chatInput.setText("")
     }
 
     /** Google place search (petrol pumps, dhabas, hotels…), biased to where you are. */
