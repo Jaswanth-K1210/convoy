@@ -37,6 +37,13 @@ import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.LatLngBounds
 import com.google.android.gms.maps.model.Marker
 import com.google.android.gms.maps.model.MarkerOptions
+import com.google.android.gms.maps.model.Polyline
+import com.google.android.gms.maps.model.PolylineOptions
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import com.google.android.libraries.places.api.Places
 import com.google.android.libraries.places.api.model.Place
 import com.google.android.libraries.places.api.model.CircularBounds
@@ -48,6 +55,8 @@ class MainActivity : Activity(), ConvoyService.Listener {
     companion object {
         const val EXTRA_STARTING = "starting"
         private const val REQ_PICK_SONG = 11
+        /** SHA-1 of the signing key (android/app/convoy.keystore); the Maps key is restricted to it. */
+        private const val SIGNING_SHA1 = "9803462EE2579036D123E44939D7B8D86368445D"
         private const val REQ_CAPTURE = 12
         private const val APK_URL = "https://github.com/Jaswanth-K1210/convoy/releases/latest/download/Convoy.apk"
         private val APP_NAMES = linkedMapOf("spotify" to "Spotify", "appleMusic" to "Apple Music", "youtubeMusic" to "YouTube Music")
@@ -81,6 +90,15 @@ class MainActivity : Activity(), ConvoyService.Listener {
     private val markers = HashMap<String, Marker>()
     private var myMarker: Marker? = null
     private var destMarker: Marker? = null
+
+    // Route to the shared destination (Routes API), drawn on our map with distance + ETA.
+    private val http by lazy { OkHttpClient() }
+    private var routeLine: Polyline? = null
+    private var routeKey: String? = null
+    private var routeFrom: Location? = null
+    private var routeAt = 0L
+    private var routeBusy = false
+    private var routeInfo = ""
     private val iconCache = HashMap<String, BitmapDescriptor>()
     private var didAutoFit = false
     private var userSeeking = false
@@ -133,6 +151,11 @@ class MainActivity : Activity(), ConvoyService.Listener {
             Places.initializeWithNewPlacesApiEnabled(applicationContext, BuildConfig.MAPS_API_KEY)
         }
         findViewById<Button>(R.id.searchBtn).setOnClickListener { searchPlaces() }
+        findViewById<Button>(R.id.locateBtn).setOnClickListener {
+            val here = svc?.myLocation
+            if (here == null) Toast.makeText(this, "No GPS fix yet", Toast.LENGTH_SHORT).show()
+            else gmap?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(here.latitude, here.longitude), 16f))
+        }
         destBtn.setOnClickListener { svc?.dest?.let { navigateTo(it.lat, it.lng) } }
         destBtn.setOnLongClickListener {
             AlertDialog.Builder(this).setMessage("Clear the destination for everyone?")
@@ -348,7 +371,7 @@ class MainActivity : Activity(), ConvoyService.Listener {
     private fun renderMap(s: ConvoyService) {
         val d = s.dest
         destBtn.visibility = if (d == null) View.GONE else View.VISIBLE
-        if (d != null) destBtn.text = "🧭 ${d.name}"
+        if (d != null) destBtn.text = "🧭 ${d.name}$routeInfo"
         val g = gmap ?: return
         val alive = HashSet<String>()
         for (m in s.members.values) {
@@ -375,10 +398,86 @@ class MainActivity : Activity(), ConvoyService.Listener {
             m.title = "🧭 ${d.name}"
             m.snippet = "Set by ${d.by} · tap to navigate"
         }
+        updateRoute(s, d)
         if (!didAutoFit && (loc != null || alive.isNotEmpty())) {
             didAutoFit = true
             map.post { fitAll() }
         }
+    }
+
+    /**
+     * Keeps a route line from me to the shared destination. Every phone draws its own route, so the
+     * whole convoy sees the way there. Refetched when the destination changes, after moving 500 m,
+     * or every 2 minutes (traffic). Turn-by-turn voice stays in the Google Maps app (🧭 button).
+     */
+    private fun updateRoute(s: ConvoyService, d: Destination?) {
+        if (d == null) {
+            routeLine?.remove(); routeLine = null; routeKey = null; routeInfo = ""
+            return
+        }
+        val here = s.myLocation ?: return
+        val key = "${d.lat},${d.lng}"
+        val moved = routeFrom?.distanceTo(here) ?: Float.MAX_VALUE
+        val stale = android.os.SystemClock.elapsedRealtime() - routeAt > 120_000
+        if (routeBusy || (key == routeKey && moved < 500 && !stale)) return
+        routeBusy = true
+        routeKey = key // set before fetching so a failure retries after 2 min, not every second
+        routeAt = android.os.SystemClock.elapsedRealtime()
+        routeFrom = Location(here)
+        Thread {
+            val r = fetchRoute(here.latitude, here.longitude, d.lat, d.lng)
+            runOnUiThread {
+                routeBusy = false
+                if (routeKey != key) return@runOnUiThread // destination changed meanwhile
+                routeLine?.remove()
+                routeLine = null
+                routeInfo = ""
+                if (r != null && r.points.size > 1) {
+                    routeLine = gmap?.addPolyline(
+                        PolylineOptions().addAll(r.points).width(10 * resources.displayMetrics.density).color(0xFF1E88E5.toInt()).geodesic(false)
+                    )
+                    routeInfo = " · ${fmtDistance(r.meters)} · ${fmtDuration(r.seconds)}"
+                }
+                svc?.let { render() }
+            }
+        }.start()
+    }
+
+    private class Route(val points: List<LatLng>, val meters: Float, val seconds: Long)
+
+    private fun fetchRoute(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double): Route? = try {
+        fun point(lat: Double, lng: Double) = JSONObject().put("location", JSONObject().put("latLng", JSONObject().put("latitude", lat).put("longitude", lng)))
+        val body = JSONObject()
+            .put("origin", point(fromLat, fromLng))
+            .put("destination", point(toLat, toLng))
+            .put("travelMode", "DRIVE")
+            .put("routingPreference", "TRAFFIC_AWARE")
+        val req = Request.Builder()
+            .url("https://routes.googleapis.com/directions/v2:computeRoutes")
+            .header("X-Goog-Api-Key", BuildConfig.MAPS_API_KEY)
+            .header("X-Goog-FieldMask", "routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline")
+            // The key is restricted to this app: REST calls must name the package and signing certificate.
+            .header("X-Android-Package", packageName)
+            .header("X-Android-Cert", SIGNING_SHA1)
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                android.util.Log.w("Convoy", "route: HTTP ${resp.code} $text")
+                null
+            } else {
+                val r = JSONObject(text).getJSONArray("routes").getJSONObject(0)
+                Route(
+                    decodePolyline(r.getJSONObject("polyline").getString("encodedPolyline")),
+                    r.optDouble("distanceMeters", 0.0).toFloat(),
+                    r.optString("duration", "0s").removeSuffix("s").toLongOrNull() ?: 0L,
+                )
+            }
+        }
+    } catch (e: Exception) {
+        android.util.Log.w("Convoy", "route failed", e)
+        null
     }
 
     /** Creates or moves a convoy marker; the icon is swapped only when it changes (talking / colour). */
@@ -445,6 +544,7 @@ class MainActivity : Activity(), ConvoyService.Listener {
         val points = ArrayList<LatLng>()
         s.myLocation?.let { points.add(LatLng(it.latitude, it.longitude)) }
         for (m in s.members.values) if (m.hasLocation) points.add(LatLng(m.lat, m.lng))
+        s.dest?.let { points.add(LatLng(it.lat, it.lng)) }
         if (points.isEmpty()) {
             Toast.makeText(this, "No locations yet", Toast.LENGTH_SHORT).show()
             return
@@ -703,6 +803,11 @@ class MainActivity : Activity(), ConvoyService.Listener {
             c.drawText(label, r, r - (p.descent() + p.ascent()) / 2f, p)
             BitmapDescriptorFactory.fromBitmap(bmp)
         }
+    }
+
+    private fun fmtDuration(sec: Long): String {
+        val min = (sec + 59) / 60
+        return if (min < 60) "$min min" else "${min / 60} h ${min % 60} min"
     }
 
     private fun fmtDistance(meters: Float): String =

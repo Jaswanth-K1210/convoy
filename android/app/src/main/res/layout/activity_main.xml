@@ -92,11 +92,19 @@
             android:text="🔍 Search places" />
 
         <Button
+            android:id="@+id/locateBtn"
+            style="@style/SmallBtn"
+            android:layout_gravity="bottom|end"
+            android:layout_marginEnd="6dp"
+            android:layout_marginBottom="58dp"
+            android:text="📍 Me" />
+
+        <Button
             android:id="@+id/destBtn"
             style="@style/SmallBtn"
             android:layout_gravity="top|center_horizontal"
             android:layout_marginTop="6dp"
-            android:maxWidth="220dp"
+            android:maxWidth="320dp"
             android:singleLine="true"
             android:visibility="gone" />
     </FrameLayout>

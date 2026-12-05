@@ -70,4 +70,5 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.android.gms:play-services-maps:19.0.0")
     implementation("com.google.android.libraries.places:places:4.1.0")
+    testImplementation("junit:junit:4.13.2")
 }
