@@ -39,9 +39,8 @@ import com.google.android.gms.maps.model.Marker
 import com.google.android.gms.maps.model.MarkerOptions
 import com.google.android.libraries.places.api.Places
 import com.google.android.libraries.places.api.model.Place
-import com.google.android.libraries.places.api.model.RectangularBounds
-import com.google.android.libraries.places.widget.Autocomplete
-import com.google.android.libraries.places.widget.model.AutocompleteActivityMode
+import com.google.android.libraries.places.api.model.CircularBounds
+import com.google.android.libraries.places.api.net.SearchByTextRequest
 import kotlin.math.abs
 
 class MainActivity : Activity(), ConvoyService.Listener {
@@ -50,7 +49,6 @@ class MainActivity : Activity(), ConvoyService.Listener {
         const val EXTRA_STARTING = "starting"
         private const val REQ_PICK_SONG = 11
         private const val REQ_CAPTURE = 12
-        private const val REQ_PLACE = 13
         private const val APK_URL = "https://github.com/Jaswanth-K1210/convoy/releases/latest/download/Convoy.apk"
         private val APP_NAMES = linkedMapOf("spotify" to "Spotify", "appleMusic" to "Apple Music", "youtubeMusic" to "YouTube Music")
         private const val REQ_PERMS = 12
@@ -519,13 +517,48 @@ class MainActivity : Activity(), ConvoyService.Listener {
             Toast.makeText(this, "Place search needs the Google Maps key in this build", Toast.LENGTH_LONG).show()
             return
         }
-        val fields = listOf(Place.Field.ID, Place.Field.DISPLAY_NAME, Place.Field.FORMATTED_ADDRESS, Place.Field.LOCATION)
-        val builder = Autocomplete.IntentBuilder(AutocompleteActivityMode.OVERLAY, fields)
-        svc?.myLocation?.let {
-            builder.setLocationBias(RectangularBounds.newInstance(LatLng(it.latitude - 0.5, it.longitude - 0.5), LatLng(it.latitude + 0.5, it.longitude + 0.5)))
+        val input = EditText(this).apply {
+            hint = "Petrol pump, dhaba, hotel, town…"
+            isSingleLine = true
         }
-        @Suppress("DEPRECATION")
-        startActivityForResult(builder.build(this), REQ_PLACE)
+        AlertDialog.Builder(this)
+            .setTitle("Search places")
+            .setView(input)
+            .setPositiveButton("Search") { _, _ -> runPlaceSearch(input.text.toString().trim()) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // Text Search on Places API (New). (The SDK's Autocomplete widget still calls the legacy Places API,
+    // which the key doesn't allow: "You're calling a legacy API".)
+    private fun runPlaceSearch(query: String) {
+        if (query.isEmpty()) return
+        val here = svc?.myLocation
+        val req = SearchByTextRequest.builder(query, listOf(Place.Field.ID, Place.Field.DISPLAY_NAME, Place.Field.FORMATTED_ADDRESS, Place.Field.LOCATION))
+            .setMaxResultCount(10)
+            .apply { here?.let { setLocationBias(CircularBounds.newInstance(LatLng(it.latitude, it.longitude), 50_000.0)) } }
+            .build()
+        Places.createClient(this).searchByText(req)
+            .addOnSuccessListener { resp ->
+                val places = resp.places.filter { it.location != null }
+                if (places.isEmpty()) {
+                    Toast.makeText(this, "No places found for \"$query\"", Toast.LENGTH_SHORT).show()
+                    return@addOnSuccessListener
+                }
+                val labels = places.map { p ->
+                    val km = here?.let { h ->
+                        val d = FloatArray(1)
+                        Location.distanceBetween(h.latitude, h.longitude, p.location!!.latitude, p.location!!.longitude, d)
+                        " · " + fmtDistance(d[0])
+                    } ?: ""
+                    "${p.displayName}$km\n${p.formattedAddress ?: ""}"
+                }
+                AlertDialog.Builder(this)
+                    .setTitle(query)
+                    .setItems(labels.toTypedArray()) { _, i -> onPlacePicked(places[i]) }
+                    .show()
+            }
+            .addOnFailureListener { e -> Toast.makeText(this, "Search failed: ${e.message}", Toast.LENGTH_LONG).show() }
     }
 
     private fun onPlacePicked(place: Place) {
@@ -640,16 +673,6 @@ class MainActivity : Activity(), ConvoyService.Listener {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_PLACE) {
-            when (resultCode) {
-                RESULT_OK -> data?.let { onPlacePicked(Autocomplete.getPlaceFromIntent(it)) }
-                RESULT_CANCELED -> {}
-                else -> data?.let { // AutocompleteActivity.RESULT_ERROR
-                    Toast.makeText(this, "Search failed: ${Autocomplete.getStatusFromIntent(it).statusMessage}", Toast.LENGTH_LONG).show()
-                }
-            }
-            return
-        }
         if (requestCode == REQ_CAPTURE) {
             if (resultCode == RESULT_OK && data != null) svc?.startStreaming(resultCode, data)
             else Toast.makeText(this, "Music streaming cancelled", Toast.LENGTH_SHORT).show()

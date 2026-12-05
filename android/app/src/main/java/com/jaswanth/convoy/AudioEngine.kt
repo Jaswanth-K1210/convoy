@@ -239,4 +239,4 @@ class AudioEngine(private val sendFrame: (ByteArray) -> Unit) {
 }
 
 /** Extra loudness for incoming voice, in millibels (600 = +6 dB, about 2x). */
-private const val VOICE_BOOST_MB = 1000
+private const val VOICE_BOOST_MB = 1200
