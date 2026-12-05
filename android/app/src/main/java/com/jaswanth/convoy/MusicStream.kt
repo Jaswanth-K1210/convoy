@@ -97,6 +97,8 @@ class StreamSender(
                 start()
             }
             rec.startRecording()
+            android.util.Log.i("Convoy", "stream: capturing 48 kHz stereo, encoding AAC ${BITRATE / 1000} kbps")
+            var sent = 0
 
             val pcm = ByteArray(4096) // 1024 stereo 16-bit samples = one AAC frame
             val info = MediaCodec.BufferInfo()
@@ -120,11 +122,13 @@ class StreamSender(
                         STREAM_MAGIC.copyInto(frame)
                         enc.getOutputBuffer(outIdx)!!.apply { position(info.offset); get(frame, STREAM_MAGIC.size, info.size) }
                         send(frame)
+                        if (++sent == 50) android.util.Log.i("Convoy", "stream: 50 frames sent, sound=${hearingSound}")
                     }
                     enc.releaseOutputBuffer(outIdx, false)
                 }
             }
         } catch (e: Exception) {
+            android.util.Log.w("Convoy", "stream: capture failed", e)
             if (running) onError(e.message ?: e.javaClass.simpleName)
         } finally {
             running = false
