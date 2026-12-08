@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "com.jaswanth.convoy"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.jaswanth.convoy"
@@ -15,6 +15,8 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
+        // Real phones only: drops x86 emulator libs of the Navigation SDK (APK ~half the size).
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
 
         // Google Maps / Places key: GitHub secret MAPS_API_KEY in CI, or MAPS_API_KEY=... in local.properties.
         // Never committed. Without it the app still builds, but the map stays blank.
@@ -52,6 +54,7 @@ android {
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true // Navigation SDK needs it
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -66,9 +69,16 @@ android {
     }
 }
 
+configurations.all {
+    exclude(group = "com.google.android.gms", module = "play-services-maps")
+}
+
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.google.android.gms:play-services-maps:19.0.0")
+    // Navigation SDK bundles the Maps SDK (same com.google.android.gms.maps classes); the two can't coexist,
+    // so play-services-maps is excluded everywhere (Places pulls it in). 7.6.x is the last line on Gradle 8.11.
+    implementation("com.google.android.libraries.navigation:navigation:7.6.1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.0.3")
     implementation("com.google.android.libraries.places:places:4.1.0")
     testImplementation("junit:junit:4.13.2")
 }

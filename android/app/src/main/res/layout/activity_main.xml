@@ -6,6 +6,7 @@
 
     <!-- header -->
     <LinearLayout
+        android:id="@+id/headerRow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
@@ -85,6 +86,14 @@
             android:text="Show all" />
 
         <Button
+            android:id="@+id/expandBtn"
+            style="@style/SmallBtn"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="52dp"
+            android:layout_marginEnd="6dp"
+            android:text="⛶ Expand" />
+
+        <Button
             android:id="@+id/searchBtn"
             style="@style/SmallBtn"
             android:layout_gravity="bottom|end"
@@ -126,6 +135,7 @@
 
     <!-- music -->
     <LinearLayout
+        android:id="@+id/musicPanel"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"

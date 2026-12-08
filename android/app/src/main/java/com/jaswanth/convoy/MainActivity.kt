@@ -144,19 +144,27 @@ class MainActivity : Activity(), ConvoyService.Listener {
             g.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(20.59, 78.96), 4.5f))
             g.uiSettings.isMapToolbarEnabled = false
             // Tap a friend's / the destination's bubble to get turn-by-turn directions in Google Maps.
-            g.setOnInfoWindowClickListener { m -> navigateTo(m.position.latitude, m.position.longitude) }
+            g.setOnInfoWindowClickListener { m -> NavActivity.start(this, m.position.latitude, m.position.longitude, m.title ?: "Friend") }
             svc?.let { renderMap(it) }
         }
         if (BuildConfig.MAPS_API_KEY.isNotEmpty() && !Places.isInitialized()) {
             Places.initializeWithNewPlacesApiEnabled(applicationContext, BuildConfig.MAPS_API_KEY)
         }
         findViewById<Button>(R.id.searchBtn).setOnClickListener { searchPlaces() }
+        // Expand: map takes the screen (header + music hidden; who's-talking and push-to-talk stay). Minimise: back.
+        findViewById<Button>(R.id.expandBtn).setOnClickListener { b ->
+            val expand = findViewById<View>(R.id.musicPanel).visibility == View.VISIBLE
+            val v = if (expand) View.GONE else View.VISIBLE
+            findViewById<View>(R.id.headerRow).visibility = v
+            findViewById<View>(R.id.musicPanel).visibility = v
+            (b as Button).text = if (expand) "▢ Minimise" else "⛶ Expand"
+        }
         findViewById<Button>(R.id.locateBtn).setOnClickListener {
             val here = svc?.myLocation
             if (here == null) Toast.makeText(this, "No GPS fix yet", Toast.LENGTH_SHORT).show()
             else gmap?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(here.latitude, here.longitude), 16f))
         }
-        destBtn.setOnClickListener { svc?.dest?.let { navigateTo(it.lat, it.lng) } }
+        destBtn.setOnClickListener { svc?.dest?.let { NavActivity.start(this, it.lat, it.lng, it.name) } }
         destBtn.setOnLongClickListener {
             AlertDialog.Builder(this).setMessage("Clear the destination for everyone?")
                 .setPositiveButton("Clear") { _, _ -> svc?.clearDest() }.setNegativeButton("Cancel", null).show()
@@ -635,20 +643,11 @@ class MainActivity : Activity(), ConvoyService.Listener {
             .setTitle(name)
             .setMessage(place.formattedAddress ?: "")
             .setPositiveButton("Send to group") { _, _ -> svc?.shareDest(name, pos.latitude, pos.longitude) }
-            .setNeutralButton("Navigate") { _, _ -> navigateTo(pos.latitude, pos.longitude) }
+            .setNeutralButton("Navigate") { _, _ -> NavActivity.start(this, pos.latitude, pos.longitude, name) }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    /** Turn-by-turn in the Google Maps app (falls back to the browser if it isn't installed). */
-    private fun navigateTo(lat: Double, lng: Double) {
-        val nav = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("google.navigation:q=$lat,$lng")).setPackage("com.google.android.apps.maps")
-        try {
-            startActivity(nav)
-        } catch (_: Exception) {
-            openUrl("https://www.google.com/maps/dir/?api=1&destination=$lat,$lng")
-        }
-    }
 
     private fun pickSong() {
         val options = mutableListOf<Pair<String, () -> Unit>>()
