@@ -16,6 +16,7 @@ android {
         versionCode = 1
         versionName = "1.0"
         // Real phones only: drops x86 emulator libs of the Navigation SDK (APK ~half the size).
+        resourceConfigurations += listOf("en") // SDK translations we don't show (~4 MB)
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
 
         // Google Maps / Places key: GitHub secret MAPS_API_KEY in CI, or MAPS_API_KEY=... in local.properties.
@@ -48,7 +49,10 @@ android {
             signingConfig = signingConfigs.getByName("convoy")
         }
         release {
-            isMinifyEnabled = false
+            // R8 strips the unused parts of the Navigation/Maps SDKs (they ship their own keep rules).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfig = signingConfigs.getByName("convoy")
         }
     }

@@ -15,7 +15,9 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
+import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMap
+import com.google.android.gms.maps.model.LatLngBounds
 import com.google.android.libraries.navigation.NavigationApi
 import com.google.android.libraries.navigation.NavigationView
 import com.google.android.libraries.navigation.Navigator
@@ -76,6 +78,8 @@ class NavActivity : Activity(), ConvoyService.Listener {
         pttBtn = findViewById(R.id.navPtt)
         navView.onCreate(savedInstanceState)
         findViewById<Button>(R.id.navEnd).setOnClickListener { finish() }
+        findViewById<Button>(R.id.previewCancel).setOnClickListener { finish() }
+        findViewById<Button>(R.id.previewStart).setOnClickListener { startGuidance() }
         setupPtt()
 
         if (NavigationApi.areTermsAccepted(application)) initNavigator()
@@ -92,11 +96,7 @@ class NavActivity : Activity(), ConvoyService.Listener {
                 n.addArrivalListener(arrival)
                 val dest = Waypoint.builder().setLatLng(lat, lng).setTitle(intent.getStringExtra(EXTRA_NAME) ?: "Destination").build()
                 n.setDestination(dest, RoutingOptions().travelMode(RoutingOptions.TravelMode.DRIVING)).setOnResultListener { status ->
-                    if (status == Navigator.RouteStatus.OK) {
-                        n.setAudioGuidance(Navigator.AudioGuidance.VOICE_ALERTS_AND_GUIDANCE)
-                        n.startGuidance()
-                        navView.getMapAsync { it.followMyLocation(GoogleMap.CameraPerspective.TILTED) }
-                    } else {
+                    if (status == Navigator.RouteStatus.OK) showPreview(n) else {
                         fail("No route: $status")
                     }
                 }
@@ -112,6 +112,42 @@ class NavActivity : Activity(), ConvoyService.Listener {
                 })
             }
         })
+    }
+
+    /** Whole route on the map with traffic, distance and drive time; navigation starts on ▶ Start. */
+    private fun showPreview(n: Navigator) {
+        findViewById<TextView>(R.id.previewTitle).text = intent.getStringExtra(EXTRA_NAME) ?: "Destination"
+        n.currentTimeAndDistance?.let { td ->
+            val km = td.meters / 1000.0
+            val dist = if (km < 10) "%.1f km".format(km) else "${km.toInt()} km"
+            val min = (td.seconds + 59) / 60
+            val time = if (min < 60) "$min min" else "${min / 60} h ${min % 60} min"
+            val traffic = when (td.delaySeverity) {
+                com.google.android.libraries.navigation.TimeAndDistance.DELAY_HEAVY -> " · heavy traffic"
+                com.google.android.libraries.navigation.TimeAndDistance.DELAY_MEDIUM -> " · some traffic"
+                else -> ""
+            }
+            findViewById<TextView>(R.id.previewInfo).text = "$time  ($dist)$traffic"
+        }
+        findViewById<View>(R.id.previewCard).visibility = View.VISIBLE
+        navView.getMapAsync { map ->
+            map.isTrafficEnabled = true
+            val pts = n.routeSegments.flatMap { it.latLngs }
+            if (pts.size > 1) {
+                val b = LatLngBounds.builder().apply { pts.forEach { include(it) } }.build()
+                navView.post {
+                    try { map.animateCamera(CameraUpdateFactory.newLatLngBounds(b, (64 * resources.displayMetrics.density).toInt())) } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    private fun startGuidance() {
+        val n = navigator ?: return
+        findViewById<View>(R.id.previewCard).visibility = View.GONE
+        n.setAudioGuidance(Navigator.AudioGuidance.VOICE_ALERTS_AND_GUIDANCE)
+        n.startGuidance()
+        navView.getMapAsync { it.followMyLocation(GoogleMap.CameraPerspective.TILTED) }
     }
 
     /** Can't navigate in-app: say why and hand over to the Google Maps app. */
