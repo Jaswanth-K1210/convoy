@@ -164,11 +164,16 @@ class MainActivity : Activity(), ConvoyService.Listener {
             if (here == null) Toast.makeText(this, "No GPS fix yet", Toast.LENGTH_SHORT).show()
             else gmap?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(here.latitude, here.longitude), 16f))
         }
-        destBtn.setOnClickListener { svc?.dest?.let { NavActivity.start(this, it.lat, it.lng, it.name) } }
-        destBtn.setOnLongClickListener {
-            AlertDialog.Builder(this).setMessage("Clear the destination for everyone?")
-                .setPositiveButton("Clear") { _, _ -> svc?.clearDest() }.setNegativeButton("Cancel", null).show()
-            true
+        destBtn.setOnClickListener {
+            val d = svc?.dest ?: return@setOnClickListener
+            AlertDialog.Builder(this).setTitle("🧭 ${d.name}")
+                .setItems(arrayOf("▶ Navigate", "📍 Show on map", "✕ Remove destination (for everyone)")) { _, i ->
+                    when (i) {
+                        0 -> NavActivity.start(this, d.lat, d.lng, d.name)
+                        1 -> gmap?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(d.lat, d.lng), 15f))
+                        2 -> svc?.clearDest()
+                    }
+                }.show()
         }
 
         findViewById<Button>(R.id.fitBtn).setOnClickListener { fitAll() }
@@ -591,16 +596,80 @@ class MainActivity : Activity(), ConvoyService.Listener {
             Toast.makeText(this, "Place search needs the Google Maps key in this build", Toast.LENGTH_LONG).show()
             return
         }
+        // Suggestions while typing (Autocomplete on Places API New); "Search" runs a full text search
+        // for category queries like "petrol pump" that match many places.
+        val client = Places.createClient(this)
+        val token = com.google.android.libraries.places.api.model.AutocompleteSessionToken.newInstance()
+        val here = svc?.myLocation?.let { LatLng(it.latitude, it.longitude) }
+        val pad = (16 * resources.displayMetrics.density).toInt()
         val input = EditText(this).apply {
             hint = "Petrol pump, dhaba, hotel, town…"
             isSingleLine = true
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
         }
-        AlertDialog.Builder(this)
+        val predictions = ArrayList<com.google.android.libraries.places.api.model.AutocompletePrediction>()
+        val adapter = run {
+            object : android.widget.ArrayAdapter<CharSequence>(this, android.R.layout.simple_list_item_2, android.R.id.text1, ArrayList()) {
+                override fun getCount() = predictions.size
+                override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                    val v = convertView ?: layoutInflater.inflate(android.R.layout.simple_list_item_2, parent, false)
+                    val p = predictions[position]
+                    v.findViewById<TextView>(android.R.id.text1).text = p.getPrimaryText(null)
+                    val km = p.distanceMeters?.let { " · " + fmtDistance(it.toFloat()) } ?: ""
+                    v.findViewById<TextView>(android.R.id.text2).text = "${p.getSecondaryText(null)}$km"
+                    return v
+                }
+            }
+        }
+        val list = android.widget.ListView(this).apply { this.adapter = adapter }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+            addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (320 * resources.displayMetrics.density).toInt()))
+        }
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Search places")
-            .setView(input)
+            .setView(box)
             .setPositiveButton("Search") { _, _ -> runPlaceSearch(input.text.toString().trim()) }
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+
+        var seq = 0 // only the newest query's answer is shown
+        val ui = android.os.Handler(mainLooper)
+        val fetch = Runnable {
+            val q = input.text.toString().trim()
+            val mine = ++seq
+            if (q.length < 2) { predictions.clear(); adapter.notifyDataSetChanged(); return@Runnable }
+            val req = com.google.android.libraries.places.api.net.FindAutocompletePredictionsRequest.builder()
+                .setQuery(q)
+                .setSessionToken(token)
+                .apply { here?.let { setOrigin(it); setLocationBias(CircularBounds.newInstance(it, 50_000.0)) } }
+                .build()
+            client.findAutocompletePredictions(req)
+                .addOnSuccessListener { r ->
+                    if (mine != seq) return@addOnSuccessListener
+                    predictions.clear(); predictions.addAll(r.autocompletePredictions); adapter.notifyDataSetChanged()
+                }
+                .addOnFailureListener { e -> android.util.Log.w("Convoy", "autocomplete failed", e) }
+        }
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { ui.removeCallbacks(fetch); ui.postDelayed(fetch, 250) }
+        })
+        input.setOnEditorActionListener { _, _, _ -> dialog.dismiss(); runPlaceSearch(input.text.toString().trim()); true }
+        list.setOnItemClickListener { _, _, i, _ ->
+            val p = predictions.getOrNull(i) ?: return@setOnItemClickListener
+            dialog.dismiss()
+            val fields = listOf(Place.Field.ID, Place.Field.DISPLAY_NAME, Place.Field.FORMATTED_ADDRESS, Place.Field.LOCATION)
+            client.fetchPlace(com.google.android.libraries.places.api.net.FetchPlaceRequest.builder(p.placeId, fields).setSessionToken(token).build())
+                .addOnSuccessListener { onPlacePicked(it.place) }
+                .addOnFailureListener { e -> Toast.makeText(this, "Couldn't open place: ${e.message}", Toast.LENGTH_LONG).show() }
+        }
+        dialog.show()
+        input.requestFocus()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
     }
 
     // Text Search on Places API (New). (The SDK's Autocomplete widget still calls the legacy Places API,

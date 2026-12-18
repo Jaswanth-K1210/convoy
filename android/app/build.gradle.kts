@@ -50,8 +50,8 @@ android {
         }
         release {
             // R8 strips the unused parts of the Navigation/Maps SDKs (they ship their own keep rules).
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfig = signingConfigs.getByName("convoy")
         }
